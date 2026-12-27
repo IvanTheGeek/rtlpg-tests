@@ -200,7 +200,7 @@ def main():
             f = cages[0]["front"]
             for _ in range(20):		# the diagnostics once the module is ready
                 v = values(run(c, f"get state.sfp state.port.{f}.link state.port.{f}.speed")[1])
-                if v.get("state.sfp.1.ready") == "on":
+                if v.get("state.sfp.1.ready") == "on" and v.get("state.sfp.1.ddm_ok") == "on":
                     break
                 c.expect(b"\x00never", 0.5)
             check(v.get(f"state.port.{f}.link") == "up" and v.get(f"state.port.{f}.speed") == "10g"
