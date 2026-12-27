@@ -1,9 +1,9 @@
 # What this branch adds to sirmick's main
 
-The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `ours`, is their `main` (`41b4f38`) with
-the changes below, each on a branch of its own. It goes with the branch `ours` of
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/ours/OURS.md), the simulator. The first two fail
-on the simulator's `main`, which is what they are for.
+The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
+with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first two fail on the
+simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
 |---|---|---|
