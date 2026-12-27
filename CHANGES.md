@@ -12,6 +12,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_link_local.py`: BPDUs, LLDP and LACP frames go no further than the switch | `link-local` | |
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
 | `net/test_port_off.py`: a port switched off in the firmware is down, at both ends | `port-off` | |
+| `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
 | `fabric/golden`: the 8x's IGMP flows are today's, as the SWGT024's; `make core` failed there | `flow-goldens-8x` | |
 | `fabric/golden`: expected flows for four more boards | `flow-goldens-more`, on top of `flow-goldens-8x` | |
