@@ -1,0 +1,14 @@
+# What this branch adds to sirmick's main
+
+The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `ours`, is their `main` (`41b4f38`) with
+the changes below, each on a branch of its own. It goes with the branch `ours` of
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/ours/OURS.md), the simulator. The first two fail
+on the simulator's `main`, which is what they are for.
+
+| Change | Branch | Pull request |
+|---|---|---|
+| `net/test_loop_neighbour.py`: loop detection on two switches that one cable joins | `loop-neighbour` | [#1](https://github.com/sirmick/rtlpg-tests/pull/1) |
+| `net/test_switching.py`: hosts stay known when Open vSwitch connects anew | `switching-reconnect` | [#2](https://github.com/sirmick/rtlpg-tests/pull/2) |
+| `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
+
+Written and tested with Claude Opus 5.6.
