@@ -10,6 +10,8 @@ on the simulator's `main`, which is what they are for.
 | `net/test_loop_neighbour.py`: loop detection on two switches that one cable joins | `loop-neighbour` | [#1](https://github.com/sirmick/rtlpg-tests/pull/1) |
 | `net/test_switching.py`: hosts stay known when Open vSwitch connects anew | `switching-reconnect` | [#2](https://github.com/sirmick/rtlpg-tests/pull/2) |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
+| `fabric/golden`: the 8x's IGMP flows are today's, as the SWGT024's; `make core` failed there | `flow-goldens-8x` | |
+| `fabric/golden`: expected flows for four more boards | `flow-goldens-more`, on top of `flow-goldens-8x` | |
 
 Our changes are under the same MIT license as the rest ([LICENSE](LICENSE)).
 
