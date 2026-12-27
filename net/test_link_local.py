@@ -6,16 +6,18 @@
 Linux hosts on front ports 1-3 of a switch on OVS (tools/rtlswitch.py),
 configured only through the firmware's CLI (lib/fwcli.py). Host 1 is a
 neighbouring switch: it sends the frames, host 2 listens for them. Checks:
-- STP and LLDP off, as after a boot: their frames go on to host 2, as through
-  an unmanaged switch;
+- as after a boot, STP and LLDP off: their frames go on to host 2, as through
+  an unmanaged switch; an LACP frame doesn't, the chip drops it from its reset;
 - STP on: the firmware takes host 1 for the root, and host 2 gets none of
   host 1's BPDUs; also when port 1 takes tagged frames only, and when the
   BPDU has the tag of a VLAN that the switch doesn't have;
-- LLDP on: host 2 doesn't get host 1's frame; off again, it does;
-- LACP on front ports 3 and 4: the firmware hears its partner, host 3, and
-  host 2 doesn't get a frame of host 1's, nor once LACP is off again.
-RTLPlayground's doc/stp.md, doc/lacp.md and doc/l2.md have the chip's side,
-measured on a switch. Needs sudo; skipped without it.
+- LACP on front ports 3 and 4: the firmware hears its partner, host 3, while
+  STP blocks port 3; host 2 doesn't get a frame of host 1's, nor once LACP is
+  off again;
+- LLDP on: host 2 doesn't get host 1's frame; off again, it does.
+RTLPlayground's doc/stp.md, doc/l2.md and doc/lacp.md have the chip's side,
+measured on a switch, the last more of it at its commit 5668618. Needs sudo;
+skipped without it.
 """
 import argparse, itertools, os, re, subprocess, sys, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
@@ -29,6 +31,7 @@ from lacp_partner import ACT, AGG, TIMEOUT, info	# fwcli.py puts oldnew/ on the 
 failures = 0
 HOSTS = {"1": "192.168.2.11/24", "2": "192.168.2.12/24", "3": "192.168.2.13/24"}
 FORWARDING = 0xf << 8		# MSTP_STATES 0x5310: front ports 1 and 2, physical 4 and 5 on the SWTG024AS
+BLOCKING, PORT_3 = 1 << 12, 3 << 12	# the same for front port 3
 GROUP = "0180c20000"
 # in a host's namespace: a line in is a frame to send, a line out one that came for a link-local address
 WIRE = """
@@ -84,9 +87,9 @@ class Host:
         return mac
 
 
-def bpdu(root, tag=""):
-    """What an RSTP bridge that is the root sends, a proposal: its LLC frame, length first."""
-    b = "424203" + "0000" "02" "02" "3e" + root + "00000000" + root + "8001" "0000" "1400" "0200" "0f00" "00"
+def bpdu(root, tag="", cost=0, bridge=None):
+    """What an RSTP bridge sends that is the root, or `cost` away from it, a proposal: its LLC frame, length first."""
+    b = "424203" + "0000" "02" "02" "3e" + root + f"{cost:08x}" + (bridge or root) + "8001" "0000" "1400" "0200" "0f00" "00"
     return f"{tag}{len(b) // 2:04x}{b}"
 
 
@@ -122,10 +125,25 @@ def main():
             hosts["1"].send("00", bpdu("0000" + mac, tag))
             time.sleep(1)
             v = fw.read("stp status")
-            states = re.search(r"VAL: 0x([0-9a-f]+)", fw.cmd("regget 5310"))
             return (v.get("state.stp.root_port") == "1" and mac in v.get("state.stp.root", "").replace(":", "")
-                    and int(states.group(1), 16) & FORWARDING == FORWARDING)
+                    and states() & FORWARDING == FORWARDING)
         return until(there, 20)
+
+    def states():
+        m = re.search(r"VAL: 0x([0-9a-f]+)", fw.cmd("regget 5310"))
+        return int(m.group(1), 16) if m else 0
+
+    def blocked():
+        """Host 3 is a bridge nearer to the root than the switch is: STP blocks port 3."""
+        hosts["1"].send("00", bpdu("000002eeeeee0000"))
+        hosts["3"].send("00", bpdu("000002eeeeee0000", cost=10, bridge="100002eeeeee0003"))
+        time.sleep(1)
+        return states() & PORT_3 == BLOCKING
+
+    def lacp_heard():
+        """It is an LACP partner as well."""
+        hosts["3"].send("02", LACP)
+        return blocked() and fw.read("lacp show").get("state.lacp.port.3.partner_sys", "").replace(":", "") == "02eeeeeeeeee"
 
     try:
         lab.start(attach=False)
@@ -135,6 +153,7 @@ def main():
         hosts.update((f, Host(lab, f)) for f in HOSTS)
         time.sleep(1)
         check(goes_on("00", bpdu("000002eeeeee0002")) and goes_on("0e", LLDP), "STP and LLDP off: host 1's BPDU and LLDP frame go on to host 2")
+        check(not goes_on("02", LACP), "LACP never on: its LACP frame doesn't")
 
         config("stp on")
         check(root("02eeeeee0002"), "STP on: the firmware takes host 1 for the root")
@@ -142,23 +161,18 @@ def main():
         check(root("02eeeeee0001", "81000063"), "a BPDU tagged for VLAN 99, which isn't there: the firmware takes the better root")
         config("ingress 1t")
         check(root("02eeeeee0000"), "port 1 for tagged frames only: and a better one still")
-        config("ingress 1a", "stp off")
+        config("ingress 1a")
+        check(until(blocked, 15), "host 3 is nearer to the root: STP blocks port 3")
+        config("lag 1 lacp 3 4")
+        check(until(lacp_heard, 5), "LACP on ports 3 and 4: the firmware hears its partner, host 3, on the blocked port 3")
+        check(not goes_on("02", LACP), "and host 1's LACP frame doesn't go on to host 2")
+        config("lag 1 lacp off", "stp off")
+        check(not goes_on("02", LACP), "LACP off again: nor does it now")
 
         config("lldp on")
         check(not goes_on("0e", LLDP), "LLDP on: host 1's LLDP frame doesn't go on to host 2")
         config("lldp off")
         check(goes_on("0e", LLDP), "LLDP off again: it does")
-
-        config("lag 1 lacp 3 4")
-
-        def heard():
-            hosts["3"].send("02", LACP)
-            time.sleep(1)
-            return fw.read("lacp show").get("state.lacp.port.3.partner_sys", "").replace(":", "") == "02eeeeeeeeee"
-        check(until(heard, 10), "LACP on ports 3 and 4: the firmware hears its partner, host 3")
-        check(not goes_on("02", LACP), "and host 1's LACP frame doesn't go on to host 2")
-        config("lag 1 lacp off")
-        check(not goes_on("02", LACP), "LACP off again: nor does it now")
     finally:
         for h in hosts.values():
             h.p.stdin.close()	# its loop ends
