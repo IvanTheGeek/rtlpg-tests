@@ -11,4 +11,6 @@ on the simulator's `main`, which is what they are for.
 | `net/test_switching.py`: hosts stay known when Open vSwitch connects anew | `switching-reconnect` | [#2](https://github.com/sirmick/rtlpg-tests/pull/2) |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
 
+Our changes are under the same MIT license as the rest ([LICENSE](LICENSE)).
+
 Written and tested with Claude Opus 5.6.
