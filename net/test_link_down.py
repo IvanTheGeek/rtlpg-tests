@@ -11,6 +11,7 @@ l2 command (lib/fwcli.py) and h1's next pings tell what the switch makes of it:
 - h1, which still has h2's MAC, reaches it on port 3, where the switch then has it.
 Then something else is plugged in there that sends one frame, as soon as it can:
 the switch knows it, too.
+Port 1, switched off in the firmware, has nobody either.
 Needs sudo; skipped without it.
 """
 import argparse, os, re, subprocess, sys, time
@@ -99,6 +100,11 @@ def main():
         macs["one"] = ONE
         got = known()
         check(got == {"h1": 1, "one": 3}, f"something else in port 3, and its one frame: the switch has it there {got}")
+
+        fw.config("port 1 off")
+        time.sleep(1)
+        got = known()
+        check(got == {"one": 3}, f"port 1 switched off: h1 is gone, too {got}")
     finally:
         net.stop()
 
