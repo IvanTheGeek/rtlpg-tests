@@ -100,7 +100,7 @@ class Bench:
             return self.net.sh("h1", "ping", "-c", "3", "-i", "0.1", "-W", "1", IP[host]).returncode == 0
         if anew:
             self.net.sh("h1", "ip", "neigh", "flush", "dev", "eth0")
-        return until(ping, 5 if anew else 0)
+        return until(ping, 5 if anew else 3)	# OVS takes a moment to see a cable pulled, on a busy machine
 
     def broadcasts(self, n, host, dev="eth0"):
         """h1 sends n: how many get to the host"""
