@@ -14,8 +14,8 @@ CLI (lib/fwcli.py). With a static LAG on both switches, checks:
 Then with LACP on both: both ports get into the LAG; a broadcast, and either
 cable pulled, as before. But then the firmware takes the port out of the LAG,
 and whether the chip forgets the port's addresses isn't known. So h1 asks for
-the address anew, which a host does by itself after some seconds, and has 5 s:
-rtlsim learns where an address is now a little later than the chip.
+the address anew, which a host does by itself after some seconds. With the
+static LAG it mustn't need to, so there it can't: h1 has the addresses for good.
 
 --bond: one switch, its front ports 3 and 4 with LACP, and a Linux host with
 the two in a bond (802.3ad): both ends have both ports in; a broadcast of h1's
@@ -96,11 +96,10 @@ class Bench:
         time.sleep(1)
 
     def reaches(self, host, anew=False):
-        def ping():
-            return self.net.sh("h1", "ping", "-c", "3", "-i", "0.1", "-W", "1", IP[host]).returncode == 0
+        """Within 10 s, which a busy machine may take to see a cable pulled and to learn where an address is now"""
         if anew:
-            self.net.sh("h1", "ip", "neigh", "flush", "dev", "eth0")
-        return until(ping, 5 if anew else 3)	# OVS takes a moment to see a cable pulled, on a busy machine
+            self.net.sh("h1", "ip", "neigh", "flush", "dev", "eth0", "nud", "all")
+        return until(lambda: self.net.sh("h1", "ping", "-c", "3", "-i", "0.1", "-W", "1", IP[host]).returncode == 0, 10)
 
     def broadcasts(self, n, host, dev="eth0"):
         """h1 sends n: how many get to the host"""
@@ -149,6 +148,9 @@ def between_switches(a):
             return sum(k.startswith("state.l2.02:ee:") and "lag 1" in v for k, v in b.fw["b"].read("l2").items())
         got = known()
         check(got == 40 and until(lambda: not known(), 25), f"b knows {got} of them behind the LAG, and none once they have aged out")
+        b.reaches("b")
+        for host in ("h2", "b"):
+            net.sh("h1", "ip", "neigh", "change", IP[host], "dev", "eth0", "nud", "permanent", check=True)
         pulled("static", lambda *ports: True)
 
         for up in (False, True):		# with the cables out: until LACP has both ports, they are two links
