@@ -3,44 +3,50 @@
 
     net/test_loop.py IMAGE [--rtlsim build/rtlsim]
 
-IMAGE must have the "loop" command (RTLPlayground feat/loop-detect). One
-switch, host h1 on front 1, a cable between fronts 3 and 4 that starts
-unplugged. With "loop on" and the cable plugged in, the RLDP engine
-(fabric.cpp) sees its own probe come back, and the firmware blocks the
-higher port. Checks:
+One switch, hosts h1 and h2 on fronts 1 and 2, a cable between fronts 3 and 4
+that starts unplugged. With "loop on" and the cable plugged in, the RLDP
+engine (ovs-rtlpg's src/sys/rldp.cpp) sees its own probe come back, and the
+firmware blocks the higher port. Checks:
 - the firmware reports the loop and blocks front 4 (MSTP_STATES);
-- one broadcast from h1 doesn't come back: the blocked port stops the loop;
-- h1 still reaches the switch, and the web UI's /loop.json reports it;
+- a broadcast from h1 reaches h2 once and doesn't come back: the blocked port
+  stops the loop;
+- h1 still reaches the switch, and the web UI shows the loop: in /loop.json,
+  or in what the object-model UI asks for by POST /cli;
 - unplugging: the firmware reports the loop gone and unblocks;
-- with STP on, a loop is reported but nothing blocked.
-Needs sudo; skipped without it.
+- with STP on, a loop is reported but nothing blocked;
+- "loop off" forgets it, "loop on" finds it again.
+Skipped on an image without the "loop" command, and without sudo.
 """
-import argparse, json, os, re, subprocess, sys, time
+import argparse, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
-import fwcli
+import fwcli, translate
 from console import PROMPT
 
 failures = 0
-SW_IP, H1_IP = "192.168.2.2", "192.168.2.11"
+SW_IP, H1_IP, H2_IP = "192.168.2.2", "192.168.2.11", "192.168.2.12"
 PHYS = {"3": 6, "4": 7}		# fronts 3 and 4 on the SWGT024 board
+MSTP_STATES, RLDP_CTRL, RLDP_LOOPED = "5310", "106c", "1090"
 
-# One broadcast from h1, then count the copies h1 hears within 2 s.
-BCAST = r"""
-import socket, time
-s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b5))
-s.bind(("eth0", 0)); s.settimeout(0.2)
-mark = b"rtlsim-loop-%d" % int(time.time() * 1000)
-s.send(b"\xff" * 6 + bytes.fromhex("020000000b01") + b"\x88\xb5" + mark + b"\0" * 30)
-n, end = 0, time.time() + 2
-while time.time() < end:
-    try:
-        if mark in s.recv(2048): n += 1
-    except socket.timeout:
-        pass
+# In a host's namespace: one broadcast, and the copies heard until stdin ends. The EtherType is one for local use;
+# 0x88b5, the other, is the object-model firmware's own announcements'
+SEND = r"""
+import socket
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+s.bind(("eth0", 0))
+s.send(b"\xff" * 6 + bytes.fromhex("020000000b01") + b"\x88\xb6" + bytes(46))
+"""
+HEAR = r"""
+import select, socket, sys
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b6))
+s.bind(("eth0", 0x88b6))
+print("ready", flush=True)
+n = 0
+while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
+    s.recv(100)
+    n += 1
 print(n)
 """
 
@@ -51,20 +57,51 @@ def check(cond, msg):
     failures += not cond
 
 
-def state(fw, phys):
-    out = fw.cmd("regget 5310")
-    m = re.search(r"VAL: 0x([0-9a-f]+)", out)
-    return (int(m.group(1), 16) >> (2 * phys)) & 3 if m else None
+def reg(fw, addr):
+    m = re.search(r"VAL: 0x([0-9a-f]+)", fw.cmd(f"regget {addr}"))
+    return int(m.group(1), 16) if m else 0
 
 
-def wait_for(net, pattern, timeout):
+def states(fw):
+    """MSTP_STATES' two bits for fronts 3 and 4: 1 blocking, 3 forwarding"""
+    return [reg(fw, MSTP_STATES) >> (2 * PHYS[f]) & 3 for f in "34"]
+
+
+def says(net, act, pattern, timeout=15):
+    """act(): whether the firmware says so on its console, from then on"""
     c = net.labs["a"].console
     start, end = len(c.log), time.time() + timeout
-    while time.time() < end:
-        if re.search(pattern.encode(), c.log[start:]):
-            return True
+    act()
+    while not re.search(pattern, c.log[start:]):
+        if time.time() > end:
+            return False
         c.expect(b"\n", 0.5)
-    return False
+    return True
+
+
+def broadcast(net):
+    """h1 sends one: the copies that h1 and h2 hear"""
+    hear = [subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", net.host_ns(h), sys.executable, "-c", HEAR],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for h in ("h1", "h2")]
+    for p in hear:
+        p.stdout.readline()
+    net.sh("h1", sys.executable, "-c", SEND, check=True)
+    time.sleep(1)		# a loop's copies come by the thousand
+    return [int(p.communicate()[0]) for p in hear]
+
+
+def web(net, fw, path):
+    """A page of the web UI as {path: value}, the same for either firmware (translate.py); its reply if that isn't one"""
+    m, what = translate.find_page(path, fw.canon)
+    objs = what.objs & fw.canon
+    url, body = f"http://{SW_IP}", []
+    if fw.om:
+        path, body = "/cli", ["--data-binary", "\n".join(what.gets(m, fw.r, objs)) + "\n"]
+    curl = ["-s", "-m", "10", "-b", ""]
+    r = net.sh("h1", "curl", *curl, "-o", "/dev/null", "-d", "pwd=1234", url + "/login", "--next", "-i", *curl, *body, url + path)
+    reply = r.stdout.replace("\r", "")
+    v, _ = what.new(reply, m, fw.r, objs) if fw.om else what.parse(reply, m, fw.r)
+    return what.post(v, m, fw.r) or reply
 
 
 def main():
@@ -77,7 +114,7 @@ def main():
         return 0
     topo = {"switches": {"a": {}},
             "links": [["a.3", "a.4"]],
-            "hosts": {"h1": {"port": "a.1", "ip": H1_IP + "/24"}}}
+            "hosts": {"h1": {"port": "a.1", "ip": H1_IP + "/24"}, "h2": {"port": "a.2", "ip": H2_IP + "/24"}}}
     net = Net(a.image, topo, a.rtlsim, prefix=f"l{os.getpid() % 10000}", stderr=open(os.devnull, "w"))
     try:
         fw = None
@@ -86,37 +123,39 @@ def main():
             nonlocal fw
             fw = fwcli.FwCli(fwcli.console_sender(net.labs["a"].console))
             fw.config(f"ip {SW_IP}")
+
+        def cable(up):
+            return lambda: net.link("a.3", up)
         net.start(ready=PROMPT, after_boot=address)
         net.link("a.3", False)
         time.sleep(1)
         fw.config("loop on")
-        net.link("a.3", True)
-        check(wait_for(net, r"Loop: port 3 to port 4, blocking port 4", 10),
+        if not reg(fw, RLDP_CTRL) & 1:
+            print("loop: the image has no loop detection, skipped")
+            return 0
+        check(says(net, cable(True), rb"Loop: port 3 to port 4, blocking port 4"),
               "plugged in: the firmware reports the loop and blocks port 4")
-        check(state(fw, PHYS["4"]) == 1 and state(fw, PHYS["3"]) == 3,
-              "MSTP_STATES: port 4 blocking, port 3 forwarding")
-        r = net.sh("h1", "python3", "-c", BCAST, timeout=20)
-        copies = r.stdout.strip()
-        check(copies == "0", f"one broadcast from h1 doesn't come back through the loop ({copies or r.stderr[-80:]} copies)")
-        r = net.sh("h1", "ping", "-c", "3", "-i", "0.3", "-W", "2", SW_IP, timeout=20)
+        got = states(fw)
+        check(got == [3, 1], f"MSTP_STATES: port 3 forwarding, port 4 blocking {got}")
+        got = broadcast(net)
+        check(got == [0, 1], f"a broadcast from h1 doesn't come back through the loop, and reaches h2 once {got}")
+        r = net.sh("h1", "ping", "-c", "3", "-i", "0.3", "-W", "2", SW_IP)
         check(r.returncode == 0, "h1 still reaches the switch")
-        jar = "/tmp/loop-test-%d.jar" % os.getpid()
-        net.sh("h1", "curl", "-s", "-m", "10", "-c", jar, "-d", "pwd=1234", f"http://{SW_IP}/login", "-o", "/dev/null", timeout=20)
-        r = net.sh("h1", "curl", "-s", "-m", "10", "-b", jar, f"http://{SW_IP}/loop.json", timeout=20)
-        try:
-            j = json.loads(r.stdout)
-        except ValueError:
-            j = None
-        check(j == {"on": True, "stp": False, "looped": [3, 4], "blocked": [4]},
-              f"the web UI's /loop.json says so: {r.stdout.strip()[:80]}")
+        got = web(net, fw, "/loop.json")
+        check(got == {"loop.enabled": "on", "stp.enabled": "off", "state.loop.looped": "3,4", "state.loop.blocked": "4"},
+              f"the web UI says so {got}")
 
-        net.link("a.3", False)
-        check(wait_for(net, r"Loop on port 4 gone", 15), "unplugged: the firmware reports the loop gone")
-        check(state(fw, PHYS["4"]) == 3, "and unblocks port 4")
+        check(says(net, cable(False), rb"Loop on port 4 gone"), "unplugged: the firmware reports the loop gone")
+        got = states(fw)
+        check(got == [3, 3], f"and unblocks port 4 {got}")
 
         fw.config("stp on")
-        net.link("a.3", True)
-        check(wait_for(net, r"\(STP is on: not blocked\)", 10), "with STP on, a loop is reported, not blocked by RLDP")
+        check(says(net, cable(True), rb"Loop: port 3 to port 4 \(STP is on: not blocked\)")
+              and fw.read("loop show").get("state.loop.blocked") == "none",
+              "with STP on, a loop is reported, not blocked by RLDP")
+        fw.config("loop off")
+        check(reg(fw, RLDP_LOOPED) == 0 and says(net, lambda: fw.config("loop on"), rb"Loop: port 3 to port 4 \(STP is on"),
+              "loop off: the chip has forgotten the loop, and loop on finds it again")
     finally:
         net.stop()
     print("test_loop: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
