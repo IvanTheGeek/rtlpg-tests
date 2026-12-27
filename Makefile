@@ -52,12 +52,12 @@ core: need-image unit
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
 # and over OVS, switching, two switches cabled, IGMP snooping against silicon,
-# loop detection on two neighbours, frames for the neighbour alone (BPDUs, LLDP,
-# LACP), link aggregation, a port switched off
+# loop detection, on one switch and on two neighbours, frames for the neighbour
+# alone (BPDUs, LLDP, LACP), link aggregation, a port switched off
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)" \
-		"net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
+		"net/test_loop.py $(FW_IMAGE)" "net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)

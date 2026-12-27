@@ -33,7 +33,7 @@ Beside this checkout: an RTLPlayground checkout, built (`make MACHINE=SWGT024_V2
 and ovs-rtlpg with `make build/rtlsim`. Elsewhere: `RTLPG=` and `RTLSIM_OVS=`.
 
     make core       # no privilege: boot vs silicon, NIC, flows, resets, NIC ring, LACP, holds
-    make net        # sudo + Open vSwitch: Linux in netns, switching, two switches, IGMP vs silicon
+    make net        # sudo + Open vSwitch: Linux in netns, switching, two switches, IGMP vs silicon, a loop
     make update     # sudo: a web update on a persistent flash, a power cut in it
     make powercut   # a power cut at every step of a web install
     make flash      # the image matrix ($RTLSIM_IMAGES, RTLPlayground's make rtlsim-images)
