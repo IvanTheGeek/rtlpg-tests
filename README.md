@@ -1,6 +1,7 @@
 # rtlpg-tests
 
-> This is the branch `ours` of IvanTheGeek's fork: sirmick's `main` with the changes that [OURS.md](OURS.md) lists.
+> This is the branch `ours` of IvanTheGeek's fork: sirmick's `main` with the changes that [OURS.md](OURS.md) lists, under
+> the same [MIT license](LICENSE).
 
 The tests of [RTLPlayground](https://github.com/sirmick/RTLPlayground)'s
 firmware: the real image, unmodified, run in rtlsim, the RTL837x simulator of
