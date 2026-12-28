@@ -25,6 +25,12 @@ CASES = {                   # the old commands, the object model's
     "isolate": (["isolate 1 3"], ["set port.1.isolate 3", "apply"]),
     "ingress": (["ingress 1t 2u"], ["set port.1.ingress tagged", "set port.2.ingress untagged", "apply"]),
     "igmp": (["igmp on"], ["set igmp.enabled on", "apply"]),
+    "limits": (["storm 1 bcast 100 pps", "storm 1 umcast 1000 kbps", "storm 2 ucast 50 pps", "storm 2 mcast 200 pps",
+                "bw in 1 1000", "bw out 3 0200", "lag 1 3 4"],
+               ["set port.1.storm.bcast.rate 100", "set port.1.storm.bcast.unit pps", "set port.1.storm.umcast.rate 1000",
+                "set port.1.storm.umcast.unit kbps", "set port.2.storm.ucast.rate 50", "set port.2.storm.ucast.unit pps",
+                "set port.2.storm.mcast.rate 200", "set port.2.storm.mcast.unit pps", "set port.1.bw_in_kbps 4096",
+                "set port.3.bw_out_kbps 512", "set lag.1.mode static", "set lag.1.members 3-4", "apply"]),
 }
 
 
