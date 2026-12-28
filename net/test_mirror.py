@@ -3,18 +3,23 @@
 
     net/test_mirror.py IMAGE [--rtlsim build/rtlsim]
 
-One switch, hosts A, B, M and R on its front ports 1 to 4 (tools/rtlswitch.py
-Net). The firmware's CLI (lib/fwcli.py) has port 3, M's, get a copy of what
-other ports receive or send. The hosts send single frames and tell what comes
-to them, and with which VLAN tag:
+One switch, hosts A, B, M, R and S on its front ports 1 to 4 and 6
+(tools/rtlswitch.py Net). The firmware's CLI (lib/fwcli.py) has port 3, M's,
+get a copy of what other ports receive or send. The hosts send single frames
+and tell what comes to them, and with which VLAN tag:
 
-- CHIP and TAGGED have what an RTL8372 did with 132 frames between three of its
-  ports: with either direction copied or both, from a port that may not send to
-  the mirror port, with one of them blocked or learning, and with the VLAN
-  tagged on one and not on the other. Here they have to go the same ways;
+- CHIP, TAGGED and GROUP have what an RTL8372 did with 207 frames between three
+  of its ports: with either direction copied or both, from a port that may not
+  send to the mirror port, with one of them blocked, learning or disabled, with
+  the VLAN tagged on one and not on the other, and with two of them a LAG. Here
+  they have to go the same ways;
+- of two copied ports that send a frame, one with a tag and one without, the
+  copy looks as the one with the chip's lower number sends it, as there. On this
+  board that is port 6 before all others;
 - a copy is the whole frame as it came in, with its priority, or a second tag;
-- what the port's rate limit drops isn't copied, nor what goes out of a LAG's
-  other port, nor what a port without a cable would have sent;
+- what the port's rate limit or storm control drops isn't copied, nor what goes
+  out of a LAG's other port, nor what a port without a cable would have sent;
+  and the mirror port's own rate limit drops copies;
 - the mirror port hears a ping of the switch both ways, each frame once, and
   all of a TCP connection between two hosts;
 - a neighbour's loop probe is copied, too, while the switch looks for loops;
@@ -29,30 +34,30 @@ from rtlswitch import DEFAULT_BOARD, Net
 import fwcli
 from console import DEFAULT_IP, PROMPT, peer_ip
 
-PORT = {"A": 1, "B": 2, "M": 3, "R": 4}		# front ports
+PORT = {"A": 1, "B": 2, "M": 3, "R": 4, "S": 6}		# front ports
 MAC = {**{h: bytes((2, 0, 0, 0, 0xee, n)) for h, n in PORT.items()}, "B2": bytes((2, 0, 0, 0, 0xee, 0x22)), "nobody": bytes((2, 0, 0, 0, 0xee, 0x99)),
        "all": b"\xff" * 6, "LACP": bytes.fromhex("0180c2000002")}		# B2 is behind port 2, too
-BLOCKING, LEARNING = 1, 2
+DISABLED, BLOCKING, LEARNING = range(3)
 SETUPS = [("no mirror", ["mirror off"], {}), ("what B receives", ["mirror 3 2r"], {}), ("what B sends", ["mirror 3 2t"], {}), ("all that A and B do", ["mirror 3 1 2"], {}),
           ("all that B does, which may not send to M", ["mirror 3 2", "isolate 2 1"], {}), ("the same, M learning", ["isolate 2 off"], {"M": LEARNING}),
-          ("the same, B blocked", [], {"B": BLOCKING}), ("the same, M blocked", [], {"M": BLOCKING})]
+          ("the same, B blocked", [], {"B": BLOCKING}), ("the same, M blocked", [], {"M": BLOCKING}), ("the same, M disabled", [], {"M": DISABLED})]
 # a frame: from whom, for whom, and its tag; and for each of the set-ups, who gets it, and with which tag
 CHIP = """
-A B      -    B    B       B,M  B,M     B,M  B  -     B
-A all    -    B,M  B,M     B,M  B,M     B,M  B  M     B
-A B      1    B    B       B,M  B,M     B,M  B  -     B
-A all    1    B,M  B,M     B,M  B,M     B,M  B  M     B
-B A      -    A    A,M     A    A,M     A    A  M     A
-B all    -    A,M  A,M     A,M  A,M     A    A  M     A
-B nobody -    A,M  A,M     A,M  A,M     A    A  M     A
-B B2     -    -    M       -    M       -    -  M     -
-B A      1    A    A,M:1   A    A,M     A    A  M:1   A
-B A      99   -    M:99    -    M:99    -    -  M:99  -
-B all    1    A,M  A,M     A,M  A,M     A    A  M:1   A
-B LACP   -    -    M       -    M       -    -  M     -
-B switch -    -    M       -    M       -    -  M     -
-M A      -    A    A       A    A       A    -  A     -
-M all    -    A,B  A,B     A,B  A,B     A,B  -  A     -"""
+A B      -    B    B       B,M  B,M     B,M  B  -     B  B
+A all    -    B,M  B,M     B,M  B,M     B,M  B  M     B  B
+A B      1    B    B       B,M  B,M     B,M  B  -     B  B
+A all    1    B,M  B,M     B,M  B,M     B,M  B  M     B  B
+B A      -    A    A,M     A    A,M     A    A  M     A  A
+B all    -    A,M  A,M     A,M  A,M     A    A  M     A  A
+B nobody -    A,M  A,M     A,M  A,M     A    A  M     A  A
+B B2     -    -    M       -    M       -    -  M     -  -
+B A      1    A    A,M:1   A    A,M     A    A  M:1   A  A
+B A      99   -    M:99    -    M:99    -    -  M:99  -  -
+B all    1    A,M  A,M     A,M  A,M     A    A  M:1   A  A
+B LACP   -    -    M       -    M       -    -  M     -  -
+B switch -    -    M       -    M       -    -  M     -  -
+M A      -    A    A       A    A       A    -  A     -  -
+M all    -    A,B  A,B     A,B  A,B     A,B  -  A     -  -"""
 # the same for VLAN 10, which A has with a tag. All that B does is copied
 TAGGED_SETUPS = [("VLAN 10 on A and B, tagged", ["mirror 3 2", "vlan 10 1t 2t"], {}), ("... and on M without a tag", ["vlan 10 1t 2t 3"], {}), ("... on M with a tag, and on B without", ["vlan 10 1t 2 3t"], {})]
 TAGGED = """
@@ -60,6 +65,25 @@ A B      10   B:10,M:10  B:10,M:10  B,M
 A all    10   B:10,M:10  B:10,M     B,M:10
 B A      10   A:10,M:10  A:10,M:10  A:10,M:10
 B all    10   A:10,M:10  A:10,M     A:10,M:10"""
+# and with ports 2 and 3 a LAG: what is for it leaves by one of the two, here as Open vSwitch picks it, B's or M's
+GROUP_SETUPS = [("ports 2 and 3 a LAG, no mirror", ["mirror off", "lag 1 2 3"], {}), ("... what B receives", ["mirror 3 2r"], {}), ("... what M receives, copied to B", ["mirror 2 3r"], {}),
+                ("... what A receives", ["mirror 3 1r"], {})]
+GROUP = """
+A B      -    B|M  B|M    B|M  B,M|M
+A all    -    B|M  B|M    B|M  B,M|M
+A B      1    B|M  B|M    B|M  B,M:1|M
+A all    1    B|M  B|M    B|M  B,M:1|M
+B A      -    A    A,M    A    A
+B all    -    A    A,M    A    A
+B nobody -    A    A,M    A    A
+B B2     -    -    M      -    -
+B A      1    A    A,M:1  A    A
+B A      99   -    M:99   -    -
+B all    1    A    A,M:1  A    A
+B LACP   -    -    M      -    -
+B switch -    -    M      -    -
+M A      -    A    A      A,B  A
+M all    -    A    A      A,B  A"""
 failures = 0
 # In a host's namespace: a line in, a line out. ["send", frames], or ["got", 0]: what came in since the last time, each frame
 # with its tag where it was, which the kernel has taken off
@@ -171,6 +195,17 @@ class Bench:
         number = lambda f: f[i:i + 10] if (i := f.find(b"mirror")) > 0 else None
         return [[(h, g) for h in got for g in got[h] if number(g) == number(f)] for _, f in frames]
 
+    def cable(self, host, up):
+        """Puts a host's cable in, or pulls it, and waits until the firmware's "<new link: S9..S0, was ...>" line has the port so
+        (a speed digit per physical port, 0 for down): the older firmware loses what is typed while it prints that"""
+        c, port = self.net.labs["s"].console, self.phys[str(PORT[host])]
+        start, end = len(c.log), time.time() + 5
+        self.net.sh(host, "ip", "link", "set", "eth0", "up" if up else "down", check=True)
+        while time.time() < end:
+            c.expect(b">\n", 0.5)
+            if any((m[1][9 - port:10 - port] != b"0") == up for m in re.finditer(rb"<new link: ([0-9a-f]{10}), was [0-9a-f]+>\n", c.log[start:])):
+                return
+
     def states(self, states):
         """The ports' states in spanning tree, as the firmware sets them. The others forward"""
         v = 0xfffff
@@ -211,9 +246,9 @@ def as_the_chip(b, setups, table, vid=None):
         b.states(states)
         want = [r[3 + i] for r in rows]
         frames = lambda: [(frm, b.frame(frm, to, b"" if t == "-" else tag(int(t)))) for frm, to, t, *_ in rows]
-        three = lambda got: [where([x for x in g if x[0] != "R"]) for g in got]		# the chip had cables on three ports
-        got = three(b.until(lambda got: three(got) == want, frames))
-        wrong = [f"{' '.join(r[:3])}: {g}, not {w}" for r, g, w in zip(rows, got, want) if g != w]
+        three = lambda got: [where([x for x in g if x[0] in "ABM"]) for g in got]		# the chip had cables on three ports
+        got = three(b.until(lambda got: all(g in w.split("|") for g, w in zip(three(got), want)), frames))
+        wrong = [f"{' '.join(r[:3])}: {g}, not {w}" for r, g, w in zip(rows, got, want) if g not in w.split("|")]
         check(not wrong, f"{name}: {len(rows)} frames get where the chip has them {wrong or ''}")
     b.states({})
 
@@ -236,29 +271,75 @@ def whole_frames(b):
     check(got == ["B,M", "B:10 priority 5,M:10 priority 5"], f"and a copy of what goes out is as it leaves there {got}")
 
 
-def what_there_is_no_copy_of(b):
-    b.fw.config("mirror 3 2r", "bw in 2 0400", "bw in 2 drop")
-    time.sleep(0.5)
-    b.tell("B", "send", [b.frame("B", "A", size=1000) for _ in range(300)])
-    time.sleep(0.3)
-    got = {h: {f[14:24] for f in frames if f[14:20] == b"mirror"} for h, frames in b.got().items()}
-    check(0 < len(got["A"]) < 200 and got["M"] == got["A"], f"B may send 1 Mbit/s: of 300 frames at once {len(got['A'])} get to A, and M has copies of the same {len(got['M'])}")
-    b.fw.config("bw in 2 off", "mirror 3 2t")
-    frames = lambda: [("A", b.frame("A", "all", tag(10)))]
-    for up, want in ((True, "B:10,M:10"), (False, "-"), (True, "B:10,M:10")):
-        b.net.sh("B", "ip", "link", "set", "eth0", "up" if up else "down", check=True)
-        got = where(b.until(lambda got: where(got[0]) == want, frames)[0])
-        check(got == want, f"B's cable is {'in' if up else 'pulled'}: A's broadcast in VLAN 10, which M isn't in, gets to {got}")
-    b.fw.config("lag 1 2 4", "vlan 10 1t 2t 4t")
+def two_copied_ports(b):
+    """A's broadcast in VLAN 10 leaves by B's port and another one, by one of them with a tag"""
+    chip = lambda h: b.phys[str(PORT[h])]
+    for other in "R", "S":
+        b.fw.config(f"mirror 3 2t {PORT[other]}t")
+        lower, higher = sorted(("B", other), key=chip)
+        for tagged in ("B", other):
+            b.fw.config("vlan 10 1t " + " ".join(f"{PORT[h]}{'t' if h == tagged else ''}" for h in ("B", other)))
+            looks = lambda who, as_whom: who + (":10" if as_whom == tagged else "")
+            for up, whose in ((True, lower), (False, higher)):
+                if not up:
+                    b.cable(lower, False)
+                want = ",".join(sorted([*(looks(h, h) for h in (lower, higher) if up or h == higher), looks("M", whose)]))
+                got = where(b.until(lambda got: where(got[0]) == want, lambda: [("A", b.frame("A", "all", tag(10)))])[0])
+                check(got == want, f"ports 2 and {PORT[other]} send A's broadcast, port {PORT[tagged]} with a tag, and both are copied: as port {PORT[whose]} sends it, "
+                      f"{f'the chip has it as {chip(lower)} and the other as {chip(higher)}' if up else f'when the cable in port {PORT[lower]} is pulled'} {got}")
+            b.cable(lower, True)
+    b.fw.config("vlan 10 d")
 
-    def many():
-        out = []
-        for i in range(32):		# from 32 senders, which are spread over the two
-            f = bytearray(b.frame("A", "all", tag(10)))
-            f[10:12] = 0xdd, i
-            out.append(("A", bytes(f)))
-        return out
-    got = [where(g) for g in b.until(lambda got: {where(g) for g in got} == {"B:10,M:10", "R:10"}, many)]
+
+def a_lag_and_the_mirror(b):
+    as_the_chip(b, GROUP_SETUPS, GROUP)
+    got = [where(g) for g in b.until(lambda got: {where(g) for g in got} == {"B,M", "M"}, lambda: from_32(b, b""))]
+    n = {w: got.count(w) for w in sorted(set(got))}
+    check(set(n) == {"B,M", "M"}, f"of 32 frames for the LAG, what leaves by B's port is copied to M, and M has the others anyway, once {n}")
+    b.fw.config("lag 1 d")
+
+
+def from_32(b, tags):
+    """Frames from 32 senders at A for B, or with a tag for all: a LAG's ports share them"""
+    out = []
+    for i in range(32):
+        f = bytearray(b.frame("A", "all" if tags else "B", tags))
+        f[10:12] = 0xdd, i
+        out.append(("A", bytes(f)))
+    return out
+
+
+def what_there_is_no_copy_of(b):
+    def at_once(n, to, *settings):
+        """B sends so many frames in a few hundredths of a second: which of them get to A, and which to M. Not all in one go,
+        since Open vSwitch's socket for a port holds some 90 of them"""
+        b.fw.config("mirror 3 2r", *settings)
+        time.sleep(0.5)
+        for i in range(0, n, 30):
+            b.tell("B", "send", [b.frame("B", to, tag(10), 1000) for _ in range(min(30, n - i))])
+            time.sleep(0.01)
+        time.sleep(0.3)
+        got = b.got()
+        return [{f[at:at + 10] for f in got[h] if (at := f.find(b"mirror")) > 0} for h in "AM"]
+    b.fw.config("vlan 10 1t 2t")
+    a, m = at_once(300, "A", "bw in 2 0400", "bw in 2 drop")
+    check(0 < len(a) < 200 and m == a, f"B may send 1 Mbit/s: of 300 frames at once {len(a)} get to A, and M has copies of the same {len(m)}")
+    a, m = at_once(200, "all", "bw in 2 off", "storm 2 bcast 10 pps")
+    check(0 < len(a) < 100 and m == a, f"B may send 10 broadcasts a second: of 200 at once {len(a)} get to A, and M has copies of the same {len(m)}")
+    for _ in range(3):		# on a busy machine some may get lost before Open vSwitch has them
+        a, m = at_once(150, "A", "storm 2 bcast off", "bw out 3 0400")
+        if len(a) == 150:
+            break
+    check(len(a) == 150 and 0 < len(m) < 100 and m < a, f"M's port may send 1 Mbit/s: of 150 frames at once {len(a)} get to A, and M has copies of {len(m)}")
+    b.fw.config("bw out 3 off", "mirror 3 2t")
+    frames = lambda: [("A", b.frame("A", "all", tag(10)))]
+    for up, want in ((None, "B:10,M:10"), (False, "-"), (True, "B:10,M:10")):
+        if up is not None:
+            b.cable("B", up)
+        got = where(b.until(lambda got: where(got[0]) == want, frames)[0])
+        check(got == want, f"B's cable is {'pulled' if up is False else 'in'}: A's broadcast in VLAN 10, which M isn't in, gets to {got}")
+    b.fw.config("lag 1 2 4", "vlan 10 1t 2t 4t")
+    got = [where(g) for g in b.until(lambda got: {where(g) for g in got} == {"B:10,M:10", "R:10"}, lambda: from_32(b, tag(10)))]
     n = {w: got.count(w) for w in sorted(set(got))}
     check(set(n) == {"B:10,M:10", "R:10"}, f"B and R are a LAG, and what B sends is copied: of 32 broadcasts, those that leave by its port {n}")
     b.fw.config("lag 1 d", "vlan 10 d")
@@ -329,6 +410,8 @@ def main():
         as_the_chip(b, SETUPS, CHIP)
         as_the_chip(b, TAGGED_SETUPS, TAGGED, 10)
         whole_frames(b)
+        two_copied_ports(b)
+        a_lag_and_the_mirror(b)
         what_there_is_no_copy_of(b)
         conversations(b, ip)
         loop_probes(b)
