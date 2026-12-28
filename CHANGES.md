@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first thirteen fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first fourteen fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -18,7 +18,8 @@ the simulator's `main`, which is what they are for.
 | `net/test_link_down.py`: the switch forgets the addresses of a port whose cable is pulled, so that a computer that moves is reached | `link-down` | |
 | `fw/test_learned.py`: how many addresses a port has learned, as the firmware shows it | `learned-count` | |
 | `net/test_limits.py`, and a case in `fabric/test_flows.py`: rate limits and storm control, with traffic | `limits`, on top of `lag`, `link-local` and `flow-goldens-more` | |
-| `net/test_mirror.py`, and cases in `fabric/test_flows.py` and `vm/test_vm.py`: port mirroring, with traffic; 132 of its frames were sent to a switch with an RTL8372, too, and have to go the same ways | `mirror`, on top of `limits` | |
+| `net/test_mirror.py`, and cases in `fabric/test_flows.py` and `vm/test_vm.py`: port mirroring, with traffic; 207 of its frames were sent to a switch with an RTL8372, too, and have to go the same ways | `mirror`, on top of `limits` | |
+| `net/test_random.py`: every login to the web page, and every DHCP request, gets a new random number from the chip | `random-number` | |
 | `fw/test_typing.py`: a long line typed at once comes into the CLI whole; fails with a firmware from before the object model | `serial-speed` | |
 | `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
