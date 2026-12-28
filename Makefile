@@ -44,8 +44,7 @@ unit:
 # No privilege, no image matrix: the boot against silicon, the NIC, L2
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, what the
 # firmware says of a port's link and what its speed setting does to it, how
-# many addresses a port has learned, and
-# control mode's holds on the boot image
+# many addresses a port has learned, and control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \

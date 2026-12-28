@@ -10,7 +10,9 @@ firmware's CLI (lib/fwcli.py). Port 2 of a is switched off, then on:
 - h1 doesn't reach it, and does again after.
 The same with port 4 of a, for the switch at its other end: b's firmware sees
 its port 4 go down and come back. A cable that was pulled at a's end while the
-port was on stays pulled when it is switched off and on.
+port was on stays pulled when it is switched off and on. And a port set to a
+speed that the host on it doesn't have is down at both ends, too, until it is
+set to one that it has.
 Needs sudo; skipped without it.
 """
 import argparse, os, subprocess, sys, time
@@ -81,6 +83,13 @@ def main():
         fw["a"].config("port 2 auto")
         ok = until(lambda: carrier("h2") == "1" and link("a", 2) == "up")
         check(ok and until(lambda: reaches("h2")), "on again: h2 has its link back, a's firmware says so, and h1 reaches it")
+
+        fw["a"].config("port 2 2g5")
+        ok = until(lambda: carrier("h2") == "0" and link("a", 2) == "down")
+        check(ok and carrier("h1") == "1" and not reaches("h2"), "a's port 2 set to 2.5G, and h2 does 1G: no link at either end")
+        fw["a"].config("port 2 100m half")
+        ok = until(lambda: carrier("h2") == "1" and link("a", 2) == "up")
+        check(ok and until(lambda: reaches("h2")), "set to 100M half: h2 has its link back, a's firmware says so, and h1 reaches it")
 
         fw["a"].config("port 4 off")
         check(until(lambda: link("b", 4) == "down") and link("b", 1) == "up", "a's port 4 off: b sees its own port 4 go down")

@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first nine fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first ten fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -13,6 +13,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
 | `net/test_port_off.py`: a port switched off in the firmware is down, at both ends | `port-off` | |
 | `fw/test_port_status.py`: the firmware says of a copper port's link what it is, on the console and by LLDP | `port-status` | |
+| `fw/test_port_speed.py`: a port's speed and duplex setting changes its link, and the firmware lists what the other end offers; `net/test_port_off.py`: a port set to a speed that the other end doesn't have is down at both ends | `port-speed` | |
 | `net/test_counters.py`: the firmware's port counters, to the frame and the byte as the hosts have them | `port-counters` | |
 | `net/test_link_down.py`: the switch forgets the addresses of a port whose cable is pulled, so that a computer that moves is reached | `link-down` | |
 | `fw/test_learned.py`: how many addresses a port has learned, as the firmware shows it | `learned-count` | |
