@@ -44,14 +44,15 @@ unit:
 # No privilege, no image matrix: the boot against silicon, the NIC, L2
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, what the
 # firmware says of a port's link and what its speed setting does to it, how
-# many addresses a port has learned, and control mode's holds on the boot image
+# many addresses a port has learned, a long line typed at the console, and
+# control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \
 		"flash/test_boot0.py $(FW_IMAGE) $(FWB)" "fw/test_nic_ring.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_lacp.py $(FW_IMAGE) $(FWB)" "fw/test_port_status.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" \
-		"fw/test_learned.py $(FW_IMAGE) $(FWB)" \
+		"fw/test_learned.py $(FW_IMAGE) $(FWB)" "fw/test_typing.py $(FW_IMAGE) $(FWB)" \
 		$(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
