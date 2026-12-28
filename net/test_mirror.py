@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""test_mirror.py - port mirroring: what the mirror port gets, with traffic.
+
+    net/test_mirror.py IMAGE [--rtlsim build/rtlsim]
+
+One switch, hosts A, B, M and R on its front ports 1 to 4 (tools/rtlswitch.py
+Net). The firmware's CLI (lib/fwcli.py) has port 3, M's, get a copy of what
+other ports receive or send. The hosts send single frames and tell what comes
+to them, and with which VLAN tag:
+
+- CHIP and TAGGED have what an RTL8372 did with 132 frames between three of its
+  ports: with either direction copied or both, from a port that may not send to
+  the mirror port, with one of them blocked or learning, and with the VLAN
+  tagged on one and not on the other. Here they have to go the same ways;
+- a copy is the whole frame as it came in, with its priority, or a second tag;
+- what the port's rate limit drops isn't copied, nor what goes out of a LAG's
+  other port, nor what a port without a cable would have sent;
+- the mirror port hears a ping of the switch both ways, each frame once, and
+  all of a TCP connection between two hosts;
+- a neighbour's loop probe is copied, too, while the switch looks for loops;
+- with the mirror off, all is as before.
+Needs sudo; skipped without it.
+"""
+import argparse, json, os, re, struct, subprocess, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
+import paths
+sys.path.insert(0, os.path.join(paths.OVS, "tools"))
+from rtlswitch import DEFAULT_BOARD, Net
+import fwcli
+from console import DEFAULT_IP, PROMPT, peer_ip
+
+PORT = {"A": 1, "B": 2, "M": 3, "R": 4}		# front ports
+MAC = {**{h: bytes((2, 0, 0, 0, 0xee, n)) for h, n in PORT.items()}, "B2": bytes((2, 0, 0, 0, 0xee, 0x22)), "nobody": bytes((2, 0, 0, 0, 0xee, 0x99)),
+       "all": b"\xff" * 6, "LACP": bytes.fromhex("0180c2000002")}		# B2 is behind port 2, too
+BLOCKING, LEARNING = 1, 2
+SETUPS = [("no mirror", ["mirror off"], {}), ("what B receives", ["mirror 3 2r"], {}), ("what B sends", ["mirror 3 2t"], {}), ("all that A and B do", ["mirror 3 1 2"], {}),
+          ("all that B does, which may not send to M", ["mirror 3 2", "isolate 2 1"], {}), ("the same, M learning", ["isolate 2 off"], {"M": LEARNING}),
+          ("the same, B blocked", [], {"B": BLOCKING}), ("the same, M blocked", [], {"M": BLOCKING})]
+# a frame: from whom, for whom, and its tag; and for each of the set-ups, who gets it, and with which tag
+CHIP = """
+A B      -    B    B       B,M  B,M     B,M  B  -     B
+A all    -    B,M  B,M     B,M  B,M     B,M  B  M     B
+A B      1    B    B       B,M  B,M     B,M  B  -     B
+A all    1    B,M  B,M     B,M  B,M     B,M  B  M     B
+B A      -    A    A,M     A    A,M     A    A  M     A
+B all    -    A,M  A,M     A,M  A,M     A    A  M     A
+B nobody -    A,M  A,M     A,M  A,M     A    A  M     A
+B B2     -    -    M       -    M       -    -  M     -
+B A      1    A    A,M:1   A    A,M     A    A  M:1   A
+B A      99   -    M:99    -    M:99    -    -  M:99  -
+B all    1    A,M  A,M     A,M  A,M     A    A  M:1   A
+B LACP   -    -    M       -    M       -    -  M     -
+B switch -    -    M       -    M       -    -  M     -
+M A      -    A    A       A    A       A    -  A     -
+M all    -    A,B  A,B     A,B  A,B     A,B  -  A     -"""
+# the same for VLAN 10, which A has with a tag. All that B does is copied
+TAGGED_SETUPS = [("VLAN 10 on A and B, tagged", ["mirror 3 2", "vlan 10 1t 2t"], {}), ("... and on M without a tag", ["vlan 10 1t 2t 3"], {}), ("... on M with a tag, and on B without", ["vlan 10 1t 2 3t"], {})]
+TAGGED = """
+A B      10   B:10,M:10  B:10,M:10  B,M
+A all    10   B:10,M:10  B:10,M     B,M:10
+B A      10   A:10,M:10  A:10,M:10  A:10,M:10
+B all    10   A:10,M:10  A:10,M     A:10,M:10"""
+failures = 0
+# In a host's namespace: a line in, a line out. ["send", frames], or ["got", 0]: what came in since the last time, each frame
+# with its tag where it was, which the kernel has taken off
+HOST = """
+import json, socket, struct, sys
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+s.setsockopt(socket.SOL_SOCKET, 33, 1 << 25)	# SO_RCVBUFFORCE
+s.setsockopt(263, 8, 1)		# PACKET_AUXDATA
+s.bind(("eth0", 3))
+print("ready", flush=True)
+for line in sys.stdin:
+    what, frames = json.loads(line)
+    got = []
+    if what == "send":
+        for f in frames:
+            s.send(bytes.fromhex(f))
+    while what == "got":
+        try:
+            f, more, _, how = s.recvmsg(65536, 256, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            break
+        except OSError:		# once, when the cable is pulled
+            continue
+        status, _, _, _, _, tci, _ = struct.unpack("IIIHHHH", more[0][2][:20])
+        if how[2] != 4:		# not one that this host sends
+            got.append((f[:12] + (struct.pack("!HH", 0x8100, tci) if status & 0x10 else b"") + f[12:]).hex())
+    print(json.dumps(got), flush=True)
+"""
+RECEIVE = """
+import socket
+s = socket.create_server(("", 5001))
+print("ready", flush=True)
+c, _ = s.accept()
+n = 0
+while d := c.recv(65536):
+    n += len(d)
+c.sendall(b"%d" % n)
+"""
+SEND = """
+import socket, sys
+s = socket.create_connection((sys.argv[1], 5001), 10)
+s.sendall(bytes(range(256)) * 4096)
+s.shutdown(socket.SHUT_WR)
+print(s.recv(100).decode())
+"""
+
+
+def check(cond, msg):
+    global failures
+    print(("PASS  " if cond else "FAIL  ") + msg)
+    failures += not cond
+
+
+def tag(vid, priority=0):
+    return struct.pack("!HH", 0x8100, priority << 13 | vid)
+
+
+class Bench:
+    def __init__(self, a):
+        self.net = Net(a.image, {"switches": {"s": {}}, "hosts": {h: {"port": f"s.{n}", "ip": f"192.168.2.1{n}/24"} for h, n in PORT.items()}},
+                       a.rtlsim, prefix=f"i{os.getpid() % 10000}", stderr=open(os.devnull, "w"))
+        self.phys = {p["front"]: p["phys"] for p in json.load(open(DEFAULT_BOARD))["ports"]}
+        self.hosts, self.n, self.patience = {}, 0, 5
+
+    def start(self):
+        self.net.start(ready=PROMPT)
+        self.fw = fwcli.FwCli(fwcli.console_sender(self.net.labs["s"].console))
+        for h in PORT:
+            self.net.sh(h, "sysctl", "-q", "-w", "net.ipv6.conf.all.disable_ipv6=1")
+            self.hosts[h] = self.python(h, HOST, stdin=subprocess.PIPE)
+        for p in self.hosts.values():
+            p.stdout.readline()
+
+    def stop(self):
+        for p in self.hosts.values():
+            p.stdin.close()
+            p.wait(10)
+        self.net.stop()
+
+    def python(self, host, script, *args, **how):
+        return subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.net.host_ns(host), sys.executable, "-c", script, *args],
+                                stdout=subprocess.PIPE, text=True, **how)
+
+    def tell(self, host, what, frames=()):
+        p = self.hosts[host]
+        p.stdin.write(json.dumps([what, [f.hex() for f in frames]]) + "\n")
+        p.stdin.flush()
+        return [bytes.fromhex(f) for f in json.loads(p.stdout.readline())]
+
+    def got(self):
+        """{host: the frames that came to it since the last time}"""
+        return {h: self.tell(h, "got") for h in self.hosts}
+
+    def hello(self, vid=None):
+        """Every host says something, so the switch knows where it is. In VLAN 10 there are only A and B"""
+        self.send(*(("B" if h == "B2" else h, self.frame(h, "all", tag(vid) if vid else b"")) for h in ("A", "B", "B2", "M")[:2 if vid else 4]))
+
+    def frame(self, frm, to, tags=b"", size=60):
+        """A frame that there is only once, and its number"""
+        self.n += 1
+        return (MAC[to] + MAC[frm] + tags + b"\x88\xb6mirror" + self.n.to_bytes(4, "big")).ljust(size + len(tags), b"\0")
+
+    def send(self, *frames):
+        """[(from whom, frame)]: for each, [(who gets it, how it looks there)]"""
+        for h, f in frames:
+            self.tell(h, "send", [f])
+        time.sleep(0.15)
+        got = self.got()
+        number = lambda f: f[i:i + 10] if (i := f.find(b"mirror")) > 0 else None
+        return [[(h, g) for h in got for g in got[h] if number(g) == number(f)] for _, f in frames]
+
+    def states(self, states):
+        """The ports' states in spanning tree, as the firmware sets them. The others forward"""
+        v = 0xfffff
+        for h, s in states.items():
+            at = 2 * self.phys[str(PORT[h])]
+            v = v & ~(3 << at) | s << at
+        self.fw.send(f"regset 5310 {v:08x}")
+
+    def until(self, right, frames):
+        """Sends these frames until they go where they should, for 5 s at most: a setting takes a moment. Once some never did,
+        the next ones get 1 s"""
+        end = time.time() + self.patience
+        while True:
+            got = self.send(*frames())
+            if right(got):
+                return got
+            if time.time() > end:
+                self.patience = 1
+                return got
+
+
+def where(got):
+    """The hosts that a frame got to, each with its tag there"""
+    def look(f):
+        v = int.from_bytes(f[14:16], "big")
+        return "" if f[12:14] != b"\x81\0" else f":{v & 0xfff}" + (f" priority {v >> 13}" if v >> 13 else "")
+    return ",".join(sorted(h + look(f) for h, f in got)) or "-"
+
+
+def as_the_chip(b, setups, table, vid=None):
+    rows = [r.split() for r in table.strip().split("\n")]
+    for i, (name, settings, states) in enumerate(setups):
+        if settings:
+            b.fw.config(*settings)
+        if not i:
+            time.sleep(0.5)
+            b.hello(vid)
+        b.states(states)
+        want = [r[3 + i] for r in rows]
+        frames = lambda: [(frm, b.frame(frm, to, b"" if t == "-" else tag(int(t)))) for frm, to, t, *_ in rows]
+        three = lambda got: [where([x for x in g if x[0] != "R"]) for g in got]		# the chip had cables on three ports
+        got = three(b.until(lambda got: three(got) == want, frames))
+        wrong = [f"{' '.join(r[:3])}: {g}, not {w}" for r, g, w in zip(rows, got, want) if g != w]
+        check(not wrong, f"{name}: {len(rows)} frames get where the chip has them {wrong or ''}")
+    b.states({})
+
+
+def whole_frames(b):
+    b.fw.config("mirror 3 2r", "vlan 10 1t 2t")
+    frames = lambda: [("B", b.frame("B", "A", t, size)) for t, size in ((b"", 60), (b"", 1514), (tag(1, 5), 60), (tag(0, 3), 60), (tag(10, 7), 1514), (tag(10) + tag(5, 1), 200))]
+    sent = []
+
+    def fresh():
+        sent[:] = frames()
+        return sent
+    copies = lambda got: [[f for h, f in g if h == "M"] for g in got]
+    got = b.until(lambda got: copies(got) == [[f] for _, f in sent], fresh)
+    check(copies(got) == [[f] for _, f in sent], f"a copy of what comes in is that frame, byte for byte, with its priority or a second tag: at A {[where([x for x in g if x[0] == 'A']) for g in got]}")
+    b.fw.config("mirror 3 2t")
+    frames = lambda: [("A", b.frame("A", "B", tag(v, 5))) for v in (1, 10)]
+    got = b.until(lambda got: all(len(g) == 2 and g[0][1] == g[1][1] for g in got), frames)
+    got = [where(g) for g in got]
+    check(got == ["B,M", "B:10 priority 5,M:10 priority 5"], f"and a copy of what goes out is as it leaves there {got}")
+
+
+def what_there_is_no_copy_of(b):
+    b.fw.config("mirror 3 2r", "bw in 2 0400", "bw in 2 drop")
+    time.sleep(0.5)
+    b.tell("B", "send", [b.frame("B", "A", size=1000) for _ in range(300)])
+    time.sleep(0.3)
+    got = {h: {f[14:24] for f in frames if f[14:20] == b"mirror"} for h, frames in b.got().items()}
+    check(0 < len(got["A"]) < 200 and got["M"] == got["A"], f"B may send 1 Mbit/s: of 300 frames at once {len(got['A'])} get to A, and M has copies of the same {len(got['M'])}")
+    b.fw.config("bw in 2 off", "mirror 3 2t")
+    frames = lambda: [("A", b.frame("A", "all", tag(10)))]
+    for up, want in ((True, "B:10,M:10"), (False, "-"), (True, "B:10,M:10")):
+        b.net.sh("B", "ip", "link", "set", "eth0", "up" if up else "down", check=True)
+        got = where(b.until(lambda got: where(got[0]) == want, frames)[0])
+        check(got == want, f"B's cable is {'in' if up else 'pulled'}: A's broadcast in VLAN 10, which M isn't in, gets to {got}")
+    b.fw.config("lag 1 2 4", "vlan 10 1t 2t 4t")
+
+    def many():
+        out = []
+        for i in range(32):		# from 32 senders, which are spread over the two
+            f = bytearray(b.frame("A", "all", tag(10)))
+            f[10:12] = 0xdd, i
+            out.append(("A", bytes(f)))
+        return out
+    got = [where(g) for g in b.until(lambda got: {where(g) for g in got} == {"B:10,M:10", "R:10"}, many)]
+    n = {w: got.count(w) for w in sorted(set(got))}
+    check(set(n) == {"B:10,M:10", "R:10"}, f"B and R are a LAG, and what B sends is copied: of 32 broadcasts, those that leave by its port {n}")
+    b.fw.config("lag 1 d", "vlan 10 d")
+
+
+def conversations(b, ip):
+    b.fw.config("mirror 3 1")
+    time.sleep(0.5)
+    b.got()
+    ok = b.net.sh("A", "ping", "-c", "3", "-i", "0.2", "-W", "1", ip).returncode == 0
+    time.sleep(0.2)
+    seen = [f[34] for f in b.got()["M"] if f[12:14] == b"\x08\0" and f[23] == 1]		# the ICMP type of each
+    check(ok and sorted(seen) == [0, 0, 0, 8, 8, 8], f"A pings the switch 3 times: M has {seen.count(8)} requests and {seen.count(0)} answers")
+    b.fw.config("mirror 3 2")
+    time.sleep(0.5)
+    p = b.python("B", RECEIVE)
+    p.stdout.readline()
+    b.got()
+    n = int(b.net.sh("A", sys.executable, "-c", SEND, "192.168.2.12", check=True).stdout)
+    p.wait(10)
+    time.sleep(0.3)
+    first, data, answers = 0, bytearray(1 << 20), 0
+    for f in b.got()["M"]:
+        if f[12:14] != b"\x08\0" or f[23] != 6:
+            continue
+        frm, to, seq = struct.unpack("!HHI", f[34:42])
+        if to == 5001 and f[47] & 2:		# the first of A's
+            first = seq + 1
+        elif to == 5001:
+            d, at = f[34 + (f[46] >> 4) * 4:14 + int.from_bytes(f[16:18], "big")], (seq - first) % 2 ** 32
+            data[at:at + len(d)] = d
+        answers += frm == 5001
+    right = sum(x == i % 256 for i, x in enumerate(data))
+    check(n == right == len(data) == 1 << 20 and answers, f"A sends B 1 MB by TCP: M has {right} of its {n} bytes, and {'some' if answers else 'none'} of B's answers")
+
+
+def loop_probes(b):
+    b.fw.config("loop on")
+    m = re.search(r"VAL: 0x([0-9a-f]+)", b.fw.send("regget 106c"))
+    if not m or not int(m[1], 16) & 1:
+        print("no loop detection in this image: its probes are left out")
+        return
+    b.fw.config("mirror 3 2r", "vlan 10 1 2", "pvid 2 10")
+
+    def probe():
+        """A loop probe, as another switch's, with this test's number in its padding"""
+        return [("B", b"\xff" * 6 + b"\x00\xe0\x4c\0\0\0" + b"\x88\x99\x23" + b"\x01\x02\x03\x04\x05\x06" + bytes(9) + b.frame("B", "all")[14:24] + bytes(20))]
+    got = where(b.until(lambda got: where(got[0]) == "A,M", probe)[0])
+    check(got == "A,M", f"loop detection on: another switch's loop probe, in on B's port in a VLAN that M isn't in: to A, and copied {got}")
+    b.fw.config("loop off", "pvid 2 1", "vlan 10 d")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("image")
+    ap.add_argument("--rtlsim", default=paths.RTLSIM)
+    a = ap.parse_args()
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
+        print("mirror: no passwordless sudo, skipped")
+        return 0
+    b = Bench(a)
+    try:
+        b.start()
+        ip = b.fw.read("ip").get("state.mgmt.ip") or DEFAULT_IP
+        b.net.sh("A", "ip", "addr", "add", peer_ip(ip) + "/24", "dev", "eth0")
+        b.net.sh("A", "ping", "-c", "3", "-i", "0.2", "-W", "1", ip)
+        MAC["switch"] = bytes.fromhex(re.search(r"lladdr ([0-9a-f:]+)", b.net.sh("A", "ip", "neigh", "show", ip).stdout)[1].replace(":", ""))
+        as_the_chip(b, SETUPS, CHIP)
+        as_the_chip(b, TAGGED_SETUPS, TAGGED, 10)
+        whole_frames(b)
+        what_there_is_no_copy_of(b)
+        conversations(b, ip)
+        loop_probes(b)
+        as_the_chip(b, [("the mirror off again", ["mirror off"], {})], CHIP)
+    finally:
+        b.stop()
+    print("test_mirror: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
