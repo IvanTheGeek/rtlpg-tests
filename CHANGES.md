@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first ten fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first twelve fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -17,6 +17,8 @@ the simulator's `main`, which is what they are for.
 | `net/test_counters.py`: the firmware's port counters, to the frame and the byte as the hosts have them | `port-counters` | |
 | `net/test_link_down.py`: the switch forgets the addresses of a port whose cable is pulled, so that a computer that moves is reached | `link-down` | |
 | `fw/test_learned.py`: how many addresses a port has learned, as the firmware shows it | `learned-count` | |
+| `net/test_limits.py`, and a case in `fabric/test_flows.py`: rate limits and storm control, with traffic | `limits`, on top of `lag`, `link-local` and `flow-goldens-more` | |
+| `fw/test_typing.py`: a long line typed at once comes into the CLI whole; fails with a firmware from before the object model | `serial-speed` | |
 | `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
 | `fw/test_boot.py` hears all of the older firmware's `sfp` reply: it failed on right answers, at random with two SFP cages and always with one | `test-boot-waits` | |
