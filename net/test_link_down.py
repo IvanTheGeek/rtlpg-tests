@@ -7,7 +7,7 @@ Hosts h1 and h2 on ports 1 and 2 of a switch (tools/rtlswitch.py Net), nothing
 on port 3. They talk; then h2's cable goes from port 2 to port 3 (h3 comes up
 there, with h2's MAC and IP address). It says nothing by itself. The firmware's
 l2 command (lib/fwcli.py) and h1's next pings tell what the switch makes of it:
-- with the cable out, it knows h1 alone;
+- with the cable out, it knows h1 alone, and the chip's count of port 2's addresses is 0, as it was seen on an RTL8373;
 - h1, which still has h2's MAC, reaches it on port 3, where the switch then has it.
 Then something else is plugged in there that sends one frame, as soon as it can:
 the switch knows it, too.
@@ -68,6 +68,10 @@ def main():
         l2 = {p.lower(): v for p, v in fw.read("l2").items()}
         rows = {h: re.search(r"\bport (\d+)", l2.get(f"state.l2.{mac}/1", "")) for h, mac in macs.items()}
         return {h: int(r.group(1)) for h, r in rows.items() if r}
+
+    def counts():
+        """The ports' counts of learned addresses, as the firmware shows them, without those that are 0"""
+        return {int(p.split(".")[2]): int(v) for p, v in fw.read("stat").items() if p.endswith(".macs") and v != "0"}
     try:
         net.start(ready=PROMPT)
         eth0("h3", "down")
@@ -76,11 +80,14 @@ def main():
         time.sleep(1)
         ok, got = reached(), known()
         check(ok and got == {"h1": 1, "h2": 2}, f"h1 and h2 talk: the switch has them on ports 1 and 2 {got}")
+        before = counts()
 
         eth0("h2", "down")
         time.sleep(1)
         got = known()
         check(got == {"h1": 1}, f"h2's cable is pulled: the switch knows h1 alone {got}")
+        after = counts()
+        check((before, after) == ({1: 1, 2: 1}, {1: 1}), f"the chip counted an address on each port, and now none on port 2 {before} {after}")
 
         eth0("h3", "address", macs["h2"])
         eth0("h3", "up")
