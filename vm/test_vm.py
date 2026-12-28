@@ -9,7 +9,8 @@ twice on a copy of the data disk, with -fw_cfg putting a 10G module in SFP
 cage 1. Checks the console answers, the module is found, the switch answers
 ARP on front port 1 and floods a broadcast to port 2, a unicast to a MAC
 learned on port 2 is switched there, storm control and a limit on what port 2
-sends out hold (here the kernel forwards, with meters of its own), and the
+sends out hold (here the kernel forwards, with meters of its own), port 3 gets
+copies of what port 2 sends and receives, and the
 second boot finds the flash the first one left: on main a hostname saved on the
 first boot, on compact-layout and feat/sched the default config the first boot
 wrote (no second "Written default config"). Settings and reads go by
@@ -177,6 +178,15 @@ def main():
         check(all(80 < n < 120 for n in storm), f"storm control at 100 a second: of 1,000 broadcasts from port 1, {storm} get to ports 2 and 3")
         check(50 < slow < 80 and other > 500, f"port 2 sends out 512 kbit/s: {slow} a second, 64 are that, and port 3 all {other}")
         check(min(free) > 500, f"both off: everything gets through {free}")
+        copies = []
+        for how in "mirror 3 2", "mirror off":
+            fw.config(how)
+            time.sleep(0.5)
+            p1.send(eth(mac2, 0x88b5, b"to port 2" * 6))
+            p2.send(b"\x02\0\0\0\0\x99" + mac2 + b"\x81\0\0\x63\x88\xb5" + b"from port 2" * 5)	# in a VLAN there isn't: the switch drops it
+            seen = list(p3.frames(1))
+            copies.append([sum(f[12:14] == b"\x88\xb5" and b"to port 2" in f for f in seen), sum(f[12:16] == b"\x81\0\0\x63" and b"from port 2" in f for f in seen)])
+        check(copies == [[1, 1], [0, 0]], f"mirror 3 2: port 3 gets a copy of what port 2 sends, and of what comes in there with the tag it has; off again: none {copies}")
         if fw.om:	# the object model writes nothing until a save
             fw.config("hostname vm-test")
             saved = "\nok" in vm.cli("save")

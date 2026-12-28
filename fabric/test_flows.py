@@ -31,6 +31,7 @@ CASES = {                   # the old commands, the object model's
                 "set port.1.storm.umcast.unit kbps", "set port.2.storm.ucast.rate 50", "set port.2.storm.ucast.unit pps",
                 "set port.2.storm.mcast.rate 200", "set port.2.storm.mcast.unit pps", "set port.1.bw_in_kbps 4096",
                 "set port.3.bw_out_kbps 512", "set lag.1.mode static", "set lag.1.members 3-4", "apply"]),
+    "mirror": (["mirror 4 1 2r"], ["set mirror.port 4", "set mirror.rx 1-2", "set mirror.tx 1", "set mirror.enabled on", "apply"]),
 }
 
 
