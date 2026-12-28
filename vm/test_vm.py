@@ -8,13 +8,14 @@ test is the other end of, and the firmware's console is a socket too. Boots
 twice on a copy of the data disk, with -fw_cfg putting a 10G module in SFP
 cage 1. Checks the console answers, the module is found, the switch answers
 ARP on front port 1 and floods a broadcast to port 2, a unicast to a MAC
-learned on port 2 is switched there, and the second boot finds the flash the
-first one left: on main a hostname saved on the first boot, on compact-layout
-and feat/sched the default config the first boot wrote (no second "Written
-default config"). Settings and reads go by lib/fwcli.py. Uses KVM if
-it can.
+learned on port 2 is switched there, storm control and a limit on what port 2
+sends out hold (here the kernel forwards, with meters of its own), and the
+second boot finds the flash the first one left: on main a hostname saved on the
+first boot, on compact-layout and feat/sched the default config the first boot
+wrote (no second "Written default config"). Settings and reads go by
+lib/fwcli.py. Uses KVM if it can.
 """
-import argparse, os, shutil, socket, struct, subprocess, sys, tempfile, time
+import argparse, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "../lib"))
 import paths
@@ -92,6 +93,25 @@ class VM:
         self.p.wait()
 
 
+def flood(sender, receivers):
+    """1,000 broadcasts of 1,000 bytes a second into a port, and how many of them each receiver gets in the second that
+    begins half a second later"""
+    start, got = time.time() + 0.1, [0] * len(receivers)
+
+    def count(i):
+        for f in receivers[i].frames(0.7):
+            got[i] += f[12:14] == b"\x88\xb6" and start + 0.5 <= time.time() < start + 1.5
+    threads = [threading.Thread(target=count, args=(i,)) for i in range(len(receivers))]
+    for t in threads:
+        t.start()
+    for n in range(1600):
+        time.sleep(max(0, start + n / 1000 - time.time()))
+        sender.send(eth(b"\xff" * 6, 0x88b6, bytes(986)))
+    for t in threads:
+        t.join()
+    return got
+
+
 def main():
     ap = argparse.ArgumentParser()
     top = paths.OVS
@@ -106,7 +126,7 @@ def main():
     shutil.copy(a.data, data)
     try:
         t = time.time()
-        vm = VM(a.image, data, d, conf="SFP1=10g")
+        vm = VM(a.image, data, d, nics=3, conf="SFP1=10g")
         up = vm.expect(PROMPT, 90)
         check(up, f"the VM boots and the firmware reaches its prompt on ttyS1 ({time.time() - t:.0f} s)")
         if not up:
@@ -144,6 +164,19 @@ def main():
         p1.send(eth(mac2, 0x88b5, b"from port 1" * 4))
         check(p2.reply(0x88b5, lambda f: b"from port 1" in f, timeout=3) is not None,
               "a unicast from port 1 to a MAC learned on port 2 is switched there")
+        p3 = Peer(vm.nic[2])
+        fw.config("storm 1 bcast 100 pps")
+        time.sleep(0.5)
+        storm = flood(p1, [p2, p3])
+        fw.config("storm 1 bcast off", "bw out 2 0200")
+        time.sleep(0.5)
+        slow, other = flood(p1, [p2, p3])
+        fw.config("bw out 2 off")
+        time.sleep(0.5)
+        free = flood(p1, [p2, p3])
+        check(all(80 < n < 120 for n in storm), f"storm control at 100 a second: of 1,000 broadcasts from port 1, {storm} get to ports 2 and 3")
+        check(50 < slow < 80 and other > 500, f"port 2 sends out 512 kbit/s: {slow} a second, 64 are that, and port 3 all {other}")
+        check(min(free) > 500, f"both off: everything gets through {free}")
         if fw.om:	# the object model writes nothing until a save
             fw.config("hostname vm-test")
             saved = "\nok" in vm.cli("save")
