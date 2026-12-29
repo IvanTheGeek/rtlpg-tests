@@ -11,6 +11,7 @@ firmware's CLI (lib/fwcli.py). With a static LAG on both switches, checks:
 - the broadcasts of 40 senders are spread over both cables, and b knows the
   senders behind the LAG until they have been silent for its ageing time;
 - 40 addresses behind h2 that say no more: either cable pulled, a knows them all,
+  the chip's count on that port stays until they send something through the other,
   and h3 hears nothing of what h1 sends them; both pulled, a knows none;
 - either cable pulled, h1 still reaches h2, and b's own address.
 Then with LACP on both: both ports get into the LAG; a broadcast, and either
@@ -163,11 +164,17 @@ def between_switches(a):
         b.heard("h2", ["40"], ["h1"])		# the same addresses, behind h2 now
         got = known("a")
         for f in "34":
+            count = [int(port(f, "macs"))]
             net.link(f"a.{f}", False)
             until(lambda: port(f, "link") == "down", 10)
+            count.append(int(port(f, "macs")))
             got = got, known("a"), *b.heard("h1", ["40", "to"], ["h2", "h3"])
             check(got == (40, 40, 40, 0), f"40 silent addresses behind the LAG, the cable between the ports {f} pulled: a knew and "
                   f"knows {got[:2]}, and of h1's frame to each h2 gets {got[2]}, h3 {got[3]}")
+            b.heard("h2", ["40"], ["h1"])
+            count.append(int(port(f, "macs")))		# h2 and b, which it may know there too, speak when they like
+            check(5 < count[0] - 2 <= count[1] <= count[0] + 2 and count[2] <= 2,
+                  f"the chip's count of addresses on port {f}: before, then, and once the 40 have sent something {count}")
             net.link(f"a.{f}", True)
             until(lambda: port(f, "link") == "up", 10)
             got = known("a")
