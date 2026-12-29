@@ -124,7 +124,7 @@ def main():
             until(lambda: not tree(root), 180)
             wrong = tree(root)
             check(not wrong, f"{root} is the root for all three, and the cables' ends forward {wrong or ''}")
-            found = until(lambda: ping("h2", end) and port_of(end) == AT[end], 180)		# from now on b's host has its address
+            found = until(lambda: ping("h2", end) and port_of(end) == AT[end])		# from now on b's host has its address
             heard, came, known, answered = ears[root].heard, [], [], []
             for _ in range(3):
                 n = len(heard)
