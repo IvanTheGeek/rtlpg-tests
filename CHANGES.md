@@ -9,7 +9,7 @@ the simulator's `main`, which is what they are for.
 |---|---|---|
 | `net/test_loop_neighbour.py`: loop detection on two switches that one cable joins | `loop-neighbour` | [#1](https://github.com/sirmick/rtlpg-tests/pull/1) |
 | `net/test_switching.py`: hosts stay known when Open vSwitch connects anew | `switching-reconnect` | [#2](https://github.com/sirmick/rtlpg-tests/pull/2) |
-| `net/test_link_local.py`: BPDUs, LLDP and LACP frames go no further than the switch | `link-local` | |
+| `net/test_link_local.py`: BPDUs, LLDP and LACP frames go no further than the switch, which knows who sent them | `link-local` | |
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
 | `net/test_port_off.py`: a port switched off in the firmware is down, at both ends | `port-off` | |
 | `fw/test_port_status.py`: the firmware says of a copper port's link what it is, on the console and by LLDP | `port-status` | |
