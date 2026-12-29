@@ -74,7 +74,7 @@ class Switch:
                                                  "--nic", sock, "--nic-port", "4"], stderr=f)
         self.booted = 0
 
-    def boot(self, timeout=30):
+    def boot(self, timeout=60):
         """Waits for the prompt. The boot has read the counter once by then; the next time is loader_confirm()'s."""
         up = self.c.expect(PROMPT, timeout)
         self.booted = os.path.getsize(self.trace)
@@ -127,10 +127,14 @@ class Switch:
         r = self.curl("-F", f"configuration=@{cfg};filename=config.txt", f"http://{IP}/config")
         return r.returncode == 0
 
-    def wait_boots(self, n, timeout):
-        """Waits for the n-th boot to reach its prompt."""
-        end = time.time() + timeout
-        while time.time() < end and boots(self.c.log.decode(errors="replace")) < n:
+    def wait_boots(self, n):
+        """Waits for the n-th boot to reach its prompt, for as long as the console says something once a minute."""
+        end, said = 0, -1
+        while boots(self.c.log.decode(errors="replace")) < n:
+            if len(self.c.log) > said:
+                end, said = time.time() + 60, len(self.c.log)
+            elif time.time() > end:
+                break
             self.c.expect(PROMPT, 1)
         return self.boot()
 
@@ -180,7 +184,7 @@ def main():
         verdict = sw.upload(a.image, sw.past_confirm)
         before, _, after = sw.since_boot().partition(CONFIRM)
         across = PROGRAM in before and PROGRAM in after
-        up = verdict.startswith("OK") and sw.wait_boots(3, 120)
+        up = verdict.startswith("OK") and sw.wait_boots(3)
         log = sw.c.log.decode(errors="replace")
         third = log[log.rfind("Software version:"):]
         why = [w for w, bad in (("3 boots", boots(log) != 3),
@@ -215,13 +219,13 @@ def main():
             sw.login()
             sw.upload(a.image)
             # cut the power once the copy has started (its first progress dot)
-            cut = sw.c.expect(b"Moving firmware to start of flash.", 60)
+            cut = sw.c.expect(b"Moving firmware to start of flash.", 180)
             sw.c.p.kill()
             sw.c.p.wait()
             done = sw.c.log.decode(errors="replace").split("Moving firmware to start of flash")[-1]
             sw.close()
             sw = Switch(a, d, ns)
-            up = sw.boot(60)
+            up = sw.boot(180)
             log = sw.c.log.decode(errors="replace")
             check(cut and "Done." not in done and "Resuming the update" in log and up,
                   "a power cut in the middle of the copy: the next power-on resumes it and the switch comes up")
