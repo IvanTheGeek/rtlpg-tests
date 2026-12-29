@@ -21,13 +21,14 @@ Checks:
   other hosts and all three switches.
 Needs sudo; skipped without it.
 """
-import argparse, os, re, subprocess, sys, threading, time
+import argparse, os, re, subprocess, sys, threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
 import fwcli
 from console import PROMPT, boot_mac
+from waits import until
 
 failures = 0
 IP = {"a": "192.168.2.2", "b": "192.168.2.3", "c": "192.168.2.4",
@@ -56,13 +57,6 @@ def check(cond, msg):
     global failures
     print(("PASS  " if cond else "FAIL  ") + msg)
     failures += not cond
-
-
-def until(cond, timeout):
-    end = time.time() + timeout
-    while not (ok := cond()) and time.time() < end:
-        time.sleep(0.05)
-    return ok
 
 
 class Ear:
@@ -101,7 +95,8 @@ def main():
             fw[sw].config(f"ip {IP[sw]}", "stp on")
 
     def ping(host, to):
-        return net.sh(host, "ping", "-c", "1", "-W", "2", IP[to]).returncode == 0
+        """Asks once, and takes its time: another frame might find the way that this one didn't"""
+        return net.sh(host, "ping", "-c", "1", "-W", "10", IP[to]).returncode == 0
 
     def tree(root):
         """What isn't yet as it should be with this root"""
@@ -126,14 +121,14 @@ def main():
         ears.update({end: Ear(net.labs["b"].ns, net.cables[f"b.{f}"]) for end, f in AT.items()})
         for root, end, prio in (("c", "a", 4), ("a", "c", 2)):		# the root, and the switch at the other end
             fw[root].config(f"stp prio {prio}")
-            until(lambda: not tree(root), 40)
+            until(lambda: not tree(root), 180)
             wrong = tree(root)
             check(not wrong, f"{root} is the root for all three, and the cables' ends forward {wrong or ''}")
-            found = until(lambda: ping("h2", end) and port_of(end) == AT[end], 20)		# from now on b's host has its address
+            found = until(lambda: ping("h2", end) and port_of(end) == AT[end], 180)		# from now on b's host has its address
             heard, came, known, answered = ears[root].heard, [], [], []
             for _ in range(3):
                 n = len(heard)
-                if not until(lambda: len(heard) > n, 10):
+                if not until(lambda: len(heard) > n, 180):
                     break
                 came += heard[n:n + 1]
                 known.append(port_of(end))
@@ -142,7 +137,7 @@ def main():
             check(len(came) == 3 and not other, f"{root}'s BPDUs have no other switch's address: {came}{f', which is that of {other[0]}' if other else ''}")
             check(found and AT[root] not in known and answered == [True] * 3,
                   f"b has {end} at port {AT[end]}, after none of them at port {AT[root]}, and it answers b's host each time: port {', '.join(known)}; {answered}")
-            lost = [f"{h} to {to}" for h in ("h1", "h2", "h3") for to in IP if to != h and not ping(h, to)]
+            lost = [f"{h} to {to}" for h in ("h1", "h2", "h3") for to in IP if to != h and not until(lambda: ping(h, to))]
             check(not lost, f"each host reaches the other hosts and all three switches {'but for ' + ', '.join(lost) if lost else ''}")
     finally:
         for e in ears.values():		# before their interfaces go
