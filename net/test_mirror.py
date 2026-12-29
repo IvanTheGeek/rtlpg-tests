@@ -19,7 +19,8 @@ and tell what comes to them, and with which VLAN tag:
 - a copy is the whole frame as it came in, with its priority, or a second tag;
 - what the port's rate limit or storm control drops isn't copied, nor what goes
   out of a LAG's other port, nor what a port without a cable would have sent;
-  and the mirror port's own rate limit drops copies;
+  and the mirror port's own rate limit drops copies after the first 64 KB, but
+  none of as many frames that are for this port itself;
 - the mirror port hears a ping of the switch both ways, each frame once, and
   all of a TCP connection between two hosts;
 - a neighbour's loop probe is copied, too, while the switch looks for loops;
@@ -310,27 +311,35 @@ def from_32(b, tags):
 
 
 def what_there_is_no_copy_of(b):
-    def at_once(n, to, *settings):
-        """B sends so many frames in a few hundredths of a second: which of them get to A, and which to M. Not all in one go,
-        since Open vSwitch's socket for a port holds some 90 of them"""
+    def at_once(n, to, *settings, tags=tag(10)):
+        """B sends so many frames in a few hundredths of a second: which of them get to A, which to M, and how many ms it took.
+        Not all in one go, since Open vSwitch's socket for a port holds some 90 of them"""
         b.fw.config("mirror 3 2r", *settings)
         time.sleep(0.5)
+        start = time.monotonic()
         for i in range(0, n, 30):
-            b.tell("B", "send", [b.frame("B", to, tag(10), 1000) for _ in range(min(30, n - i))])
+            b.tell("B", "send", [b.frame("B", to, tags, 1000) for _ in range(min(30, n - i))])
             time.sleep(0.01)
+        ms = (time.monotonic() - start) * 1000
         time.sleep(0.3)
         got = b.got()
-        return [{f[at:at + 10] for f in got[h] if (at := f.find(b"mirror")) > 0} for h in "AM"]
+        return *({f[at:at + 10] for f in got[h] if (at := f.find(b"mirror")) > 0} for h in "AM"), ms
     b.fw.config("vlan 10 1t 2t")
-    a, m = at_once(300, "A", "bw in 2 0400", "bw in 2 drop")
+    a, m, _ = at_once(300, "A", "bw in 2 0400", "bw in 2 drop")
     check(0 < len(a) < 200 and m == a, f"B may send 1 Mbit/s: of 300 frames at once {len(a)} get to A, and M has copies of the same {len(m)}")
-    a, m = at_once(200, "all", "bw in 2 off", "storm 2 bcast 10 pps")
+    a, m, _ = at_once(200, "all", "bw in 2 off", "storm 2 bcast 10 pps")
     check(0 < len(a) < 100 and m == a, f"B may send 10 broadcasts a second: of 200 at once {len(a)} get to A, and M has copies of the same {len(m)}")
-    for _ in range(3):		# on a busy machine some may get lost before Open vSwitch has them
-        a, m = at_once(150, "A", "storm 2 bcast off", "bw out 3 0400")
-        if len(a) == 150:
+    for _ in range(5):		# on a busy machine some may get lost before Open vSwitch has them, or the limit lets more through meanwhile
+        a, m, ms = at_once(150, "A", "storm 2 bcast off", "bw out 3 1400")
+        if len(a) == 150 and ms < 100:
             break
-    check(len(a) == 150 and 0 < len(m) < 100 and m < a, f"M's port may send 1 Mbit/s: of 150 frames at once {len(a)} get to A, and M has copies of {len(m)}")
+    check(len(a) == 150 and 65 <= len(m) <= 67 + ms * 0.64 and m < a,
+          f"M's port may send 5120 kbit/s: of 150 frames of 1,000 bytes at once {len(a)} get to A, and M has copies of {len(m)}, 65 are 64 KB")
+    for _ in range(5):
+        _, m, _ = at_once(150, "M", tags=b"")
+        if len(m) == 150:
+            break
+    check(len(m) == 150, f"... but what is for M itself is no copy, and a switch has it wait: of 150 that B sends to M {len(m)} get there")
     b.fw.config("bw out 3 off", "mirror 3 2t")
     frames = lambda: [("A", b.frame("A", "all", tag(10)))]
     for up, want in ((None, "B:10,M:10"), (False, "-"), (True, "B:10,M:10")):
