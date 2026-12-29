@@ -1,4 +1,4 @@
-table=0,priority=270,dl_dst=01:80:c2:00:00:02 actions=drop
+table=0,priority=270,dl_dst=01:80:c2:00:00:02,metadata=0x0/0x4000 actions=load:0x1->OXM_OF_METADATA[14],resubmit(,0)
 table=0,priority=200,in_port=1,vlan_vid=0x0000 actions=push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0x7ff/0x7ff,goto_table:1
 table=0,priority=200,in_port=1,vlan_vid=0x1000 actions=set_field:4097->vlan_vid,write_metadata:0x3ff/0x7ff,goto_table:1
 table=0,priority=200,in_port=2,vlan_vid=0x0000 actions=push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0x7ff/0x7ff,goto_table:1
@@ -28,6 +28,7 @@ table=0,priority=100,in_port=8,vlan_vid=0x1001 actions=write_metadata:0x3ff/0x3f
 table=0,priority=100,in_port=9,vlan_vid=0x1001 actions=write_metadata:0x3ff/0x3ff,goto_table:1
 table=1,priority=100,vlan_vid=0x1001,dl_src=06:09:00:e0:40:c9 actions=goto_table:2
 table=1,priority=0 actions=CONTROLLER:65535,goto_table:2
+table=2,priority=200,metadata=0x4000/0x4000 actions=drop
 table=2,priority=151,vlan_vid=0x1000/0x1000,dl_type=0x0800,nw_proto=2,metadata=0x400/0x400 actions=pop_vlan,CONTROLLER:65535
 table=2,priority=150,dl_type=0x0800,nw_proto=2 actions=CONTROLLER:65535
 table=2,priority=100,vlan_vid=0x1001,dl_dst=06:09:00:e0:40:c9,metadata=0x200/0x200 actions=CONTROLLER:65535
