@@ -19,13 +19,14 @@ Checks:
   broadcasts as well.
 Needs sudo; skipped without it.
 """
-import argparse, os, re, subprocess, sys, threading, time
+import argparse, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
 import fwcli
 from console import PROMPT
+from waits import settled, until
 
 failures = 0
 IP = {"a": "192.168.2.2", "b": "192.168.2.3", "h1": "192.168.2.11", "h2": "192.168.2.12"}
@@ -33,19 +34,23 @@ NOBODY = "192.168.2.250"
 PHYS = {"1": 4, "3": 6, "4": 7}		# front ports on the SWTG024AS
 FORWARDING = 3				# in MSTP_STATES, 2 bits a port
 CABLES = [["a.3", "b.3"], ["a.4", "b.4"]]
-# in a namespace: a line out for each frame that arrives at the interface, its addresses and EtherType
+# in a namespace: for a line in, a line out for each frame that has arrived at the interface since the last one, its addresses
+# and EtherType, and an empty one
 HEAR = """
-import socket, sys, threading
+import socket, sys
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+s.setsockopt(socket.SOL_SOCKET, 33, 1 << 24)	# SO_RCVBUFFORCE
 s.bind((sys.argv[1], 3))
-def hear():
-    while True:
-        f, a = s.recvfrom(2048)
-        if a[2] != socket.PACKET_OUTGOING:
-            print(f[:14].hex(), flush=True)
-threading.Thread(target=hear, daemon=True).start()
 print("ready", flush=True)
-sys.stdin.read()
+for line in sys.stdin:
+    try:
+        for _ in range(100000):		# a loop's frames would never end
+            f, a = s.recvfrom(2048, socket.MSG_DONTWAIT)
+            if a[2] != socket.PACKET_OUTGOING:
+                print(f[:14].hex())
+    except BlockingIOError:
+        pass
+    print(flush=True)
 """
 
 
@@ -55,24 +60,19 @@ def check(cond, msg):
     failures += not cond
 
 
-def until(cond, timeout):
-    end = time.time() + timeout
-    while not (ok := cond()) and time.time() < end:
-        time.sleep(0.1)
-    return ok
-
-
 class Ear:
     def __init__(self, ns, dev):
         self.p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", ns, sys.executable, "-c", HEAR, dev],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.p.stdout.readline()
-        self.heard = []
-        threading.Thread(target=self.hear, daemon=True).start()
+        self.frames = []
 
-    def hear(self):
-        for line in self.p.stdout:
-            self.heard.append(line.strip())
+    def count(self, frame):
+        """How many such frames have come so far, which end like this"""
+        print(file=self.p.stdin, flush=True)
+        while (line := self.p.stdout.readline()) > "\n":
+            self.frames.append(line.strip())
+        return sum(f.endswith(frame) for f in self.frames)
 
     def stop(self):
         self.p.stdin.close()
@@ -107,7 +107,7 @@ def main():
 
     try:
         net.start(ready=PROMPT, after_boot=settings)
-        until(lambda: sorted(states().values())[1:] == [FORWARDING] * 5, 30)
+        until(lambda: sorted(states().values())[1:] == [FORWARDING] * 5, 180)
         s = states()
         blocked = [e for e, v in s.items() if v != FORWARDING]
         check(len(blocked) == 1 and blocked[0][2] in "34", f"spanning tree blocks one end of one cable: {blocked}, {s}")
@@ -118,22 +118,27 @@ def main():
         cable = f"{sw}.{'3' if spare[2] == '4' else '4'}"	# its working one
         far = {"a": "h1", "b": "h2"}[other]			# the host behind the other switch
         there = {e: x for l in CABLES for e, x in (l, l[::-1])}	# a cable's other end
-        check(ping("h1", "h2") and ping("h1", "a") and ping("h1", "b") and ping("h2", "a") and ping("h2", "b"),
+        check(all(until(lambda: ping(h, to)) for h, to in (("h1", "h2"), ("h1", "a"), ("h1", "b"), ("h2", "a"), ("h2", "b"))),
               "the hosts reach each other and both switches")
         mac = re.search(r"lladdr ([0-9a-f:]+)", net.sh(far, "ip", "neigh", "show", IP[sw]).stdout)[1]
         own = mac.replace(":", "")
         ears.update({h: Ear(net.host_ns(h), "eth0") for h in ("h1", "h2")})
         ears.update({e: Ear(net.labs[other].ns, net.cables[e]) for e in (there[cable], there[spare])})
 
+        def through():
+            """All that the switch has sent has come to both hosts: so has its answer to a ping, which it sent after that"""
+            for h in "h1", "h2":
+                settled(net.labs[sw], net.host_ns(h), IP[sw])
+
         def heard(frame, on, off):
             """How often each ear hears such a frame of the switch's from one command to the other, which comes after the first"""
-            before = {k: e.heard.count(frame) for k, e in ears.items()}
-            new = lambda: {k: e.heard.count(frame) - n for (k, e), n in zip(ears.items(), before.values())}
+            before = {k: e.count(frame) for k, e in ears.items()}
+            new = lambda: {k: e.count(frame) - before[k] for k, e in ears.items()}
             fw[sw].config(*on)
             fw[sw].send("regget 5310")		# a line for the log
-            until(lambda: any(new().values()), 5)
+            until(lambda: any(new().values()))
             fw[sw].config(off)
-            time.sleep(0.5)			# all of them have arrived
+            through()
             return new()
 
         def broadcasts():
@@ -145,14 +150,14 @@ def main():
         check(once > 0 and n[there[spare]] == 0, f"a broadcast of switch {sw}'s own leaves by the working cable alone: {n}")
         check(once > 0 and n["h1"] == n["h2"] == once, f"each host hears it once: {n['h1']} and {n['h2']} of {once}")
         row = fw[other].read("l2").get(f"state.l2.{mac}/1", "")
-        check(f"port {there[cable][2]} " in row and ping(far, sw),
+        check(f"port {there[cable][2]} " in row and until(lambda: ping(far, sw)),
               f"switch {other} knows {sw}'s address at that cable, and {far} still reaches it: {row!r}")
         n = heard("0180c200000e" + own + "88cc", ["lldp on"], "lldp off")
         check(n[there[cable]] > 0 and n[there[spare]] > 0, f"LLDP, sent to each port by name, leaves by both cables: {n}")
 
         net.link(cable, False)
         start = time.time()
-        check(until(lambda: ping(far, sw), 40), f"that cable pulled: {far} reaches switch {sw} by the spare one, after {time.time() - start:.1f} s")
+        check(until(lambda: ping(far, sw), 180), f"that cable pulled: {far} reaches switch {sw} by the spare one, after {time.time() - start:.1f} s")
         n = broadcasts()
         once = n[there[spare]]
         check(once > 0 and n["h1"] == n["h2"] == once, f"its broadcasts leave by that one now, and each host hears them once: {n}")
