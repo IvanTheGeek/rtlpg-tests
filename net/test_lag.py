@@ -34,12 +34,13 @@ from rtlswitch import Net
 from privovs import sudo
 import fwcli
 from console import PROMPT, boot_mac
-from waits import settled, until
+from waits import becomes, settled, until
 
 failures = 0
 IP = {"a": "192.168.2.2", "b": "192.168.2.3", "h1": "192.168.2.11", "h2": "192.168.2.12", "p3": "192.168.2.13"}
-# In a host's namespace: COUNT broadcasts, each from a MAC of its own, or with "to" a frame to each of these; and how many
-# come to DEV in a second. The EtherType is one for local use; 0x88b5, the other, is the firmware's own announcements'
+# In a host's namespace: COUNT broadcasts, each from a MAC of its own, or with "to" a frame to each of these, or with "end"
+# instead one from the host's own MAC that says so; and how many come to DEV until stdin ends, with a line for each "end".
+# The EtherType is one for local use; 0x88b5, the other, is the firmware's own announcements'
 SEND = """
 import socket, sys
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
@@ -124,13 +125,15 @@ class Bench:
         return until(lambda: self.net.sh("h1", "ping", "-c", "3", "-i", "0.1", "-W", "1", IP[host]).returncode == 0)
 
     def heard(self, sender, how, hosts, dev="eth0"):
-        """The sender sends (SEND's arguments): how many get to each of the hosts"""
-        ears = [subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.net.host_ns(h), sys.executable, "-c", HEAR, dev],
-                                 stdout=subprocess.PIPE, text=True) for h in hosts]
-        for p in ears:
-            p.stdout.readline()
+        """The sender sends (SEND's arguments): how many get to each of the hosts. All have, once a last one has, and another
+        that was sent after that"""
+        self.in_force()
+        ears = [Ear(self.net.host_ns(h), dev) for h in hosts]
         self.net.sh(sender, sys.executable, "-c", SEND, *how, check=True)
-        return [int(p.communicate()[0]) for p in ears]
+        for n in 1, 2:
+            self.net.sh(sender, sys.executable, "-c", SEND, "end", check=True)
+            until(lambda: all(e.said.count("end") >= n for e in ears))
+        return [e.heard() for e in ears]
 
     def broadcasts(self, n, host, dev="eth0"):
         """h1 sends n: how many get to the host"""
@@ -143,7 +146,7 @@ class Bench:
 
 
 def between_switches(a):
-    b = Bench(a, {"switches": {"a": {}, "b": {"args": ["--ageing", "8"]}}, "links": [["a.3", "b.3"], ["a.4", "b.4"]],
+    b = Bench(a, {"switches": {"a": {}, "b": {"args": ["--ageing", "8", "--trace-of"]}}, "links": [["a.3", "b.3"], ["a.4", "b.4"]],
                   "hosts": {"h1": {"port": "a.1", "ip": IP["h1"] + "/24"}, "h2": {"port": "b.1", "ip": IP["h2"] + "/24"}, "h3": {"port": "a.2"}}},
               "lag 1 3 4")
     net = b.net
@@ -176,30 +179,42 @@ def between_switches(a):
 
         def known(name="b"):
             return sum(k.startswith("state.l2.02:ee:") and "lag 1" in v for k, v in b.fw[name].read("l2").items())
-        got = known()
-        check(got == 40 and until(lambda: not known(), 25), f"b knows {got} of them behind the LAG, and none once they have aged out")
 
-        def port(f, what):
-            return b.fw["a"].read("stat").get(f"state.port.{f}.{what}")
+        def aged_out():
+            """How many of them b had and has no longer, by its trace"""
+            with open(b.trace.name) as f:
+                last = {mac: what for what, mac in re.findall(r"FAB: (learned|aged out) (02:ee:\S+)", f.read())}
+            return sum(what == "aged out" for what in last.values())
+        for _ in range(20):		# once more if some have aged out before b was asked, as they may on a busy machine
+            if (got := known()) == 40 or not aged_out():
+                break
+            b.broadcasts(40, "h2")
+        # the l2 table isn't read before all have: the older firmware's list never ends if the first one goes meanwhile
+        check(got == 40 and until(lambda: aged_out() == 40) and not known(), f"b knows {got} of them behind the LAG, and none once they have aged out")
+
+        def port(f, what, sw="a"):
+            return b.fw[sw].read("stat").get(f"state.port.{f}.{what}")
+
+        def cable(f, up):
+            """The one between the ports f, pulled or plugged in, until both switches have seen it"""
+            net.link(f"a.{f}", up)
+            until(lambda: all(port(f, "link", sw) == ("up" if up else "down") for sw in "ab"))
         b.heard("h2", ["40"], ["h1"])		# the same addresses, behind h2 now
-        got = known("a")
         for f in "34":
-            net.link(f"a.{f}", False)
-            until(lambda: port(f, "link") == "down", 10)
+            got = becomes(lambda: known("a"), 40)
+            cable(f, False)
             got = got, known("a"), *b.heard("h1", ["40", "to"], ["h2", "h3"])
             check(got == (40, 40, 40, 0), f"40 silent addresses behind the LAG, the cable between the ports {f} pulled: a knew and "
                   f"knows {got[:2]}, and of h1's frame to each h2 gets {got[2]}, h3 {got[3]}")
-            net.link(f"a.{f}", True)
-            until(lambda: port(f, "link") == "up", 10)
-            got = known("a")
+            cable(f, True)
+        got = becomes(lambda: known("a"), 40)
         for up in (False, True):
-            for e in ("a.3", "a.4"):
-                net.link(e, up)
+            for f in "34":
+                cable(f, up)
             if not up:
-                check(got == 40 and until(lambda: not known("a"), 10), f"both cables pulled: a knew {got}, and now none of them")
-        b.reaches("b")
-        for host in ("h2", "b"):
-            net.sh("h1", "ip", "neigh", "change", IP[host], "dev", "eth0", "nud", "permanent", check=True)
+                check(got == 40 and not known("a"), f"both cables pulled: a knew {got}, and now none of them")
+        for host, lladdr in ("h2", mac), ("b", boot_mac(net.labs["b"].console)):
+            net.sh("h1", "ip", "neigh", "replace", IP[host], "lladdr", lladdr, "dev", "eth0", "nud", "permanent", check=True)
         pulled("static", lambda *ports: True)
 
         for up in (False, True):		# with the cables out: until LACP has both ports, they are two links
