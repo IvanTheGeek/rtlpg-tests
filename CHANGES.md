@@ -24,7 +24,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_limits.py`, and a case in `fabric/test_flows.py`: rate limits and storm control, with traffic | `limits`, on top of `lag`, `link-local` and `flow-goldens-more` | |
 | `net/test_mirror.py`, and cases in `fabric/test_flows.py` and `vm/test_vm.py`: port mirroring, with traffic; 207 of its frames were sent to a switch with an RTL8372, too, and have to go the same ways | `mirror`, on top of `limits` | |
 | `net/test_random.py`: every login to the web page, and every DHCP request, gets a new random number from the chip | `random-number` | |
-| `fw/test_typing.py`: a long line typed at once comes into the CLI whole; fails with a firmware from before the object model | `serial-speed` | |
+| `fw/test_typing.py`: a long line typed at once comes into the CLI whole, and so does one typed at the first prompt; fails with a firmware from before the object model | `serial-speed` | |
 | `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
 | `fw/test_boot.py` hears all of the older firmware's `sfp` reply: it failed on right answers, at random with two SFP cages and always with one | `test-boot-waits` | |
