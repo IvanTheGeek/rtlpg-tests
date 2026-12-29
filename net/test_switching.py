@@ -151,8 +151,8 @@ def main():
             nsx(f, "ip", "link", "set", "eth0.20", "up", check=True)
         check(reaches("1", "10.0.20.3"), "VLAN 20 tagged on ports 1 and 3: 802.1Q frames get through")
 
-        t = time.time()		# OVS checks idle timeouts about once a second
-        ok, table = until(aged_out), l2()
+        t = time.time()		# OVS checks idle timeouts about once a second, and a host's ARP may ask once more after 5 s
+        ok, table = until(aged_out, 180), l2()
         check(ok and not any(mac in table for mac in macs.values()), f"ageing (3 s): the learned MACs leave the l2 table "
               f"{time.time() - t:.0f} s after the traffic stops")
     finally:
