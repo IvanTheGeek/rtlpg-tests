@@ -27,6 +27,7 @@ the simulator's `main`, which is what they are for.
 | `fw/test_typing.py`: a long line typed at once comes into the CLI whole, and so does one typed at the first prompt; fails with a firmware from before the object model | `serial-speed` | |
 | `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `net/test_update.py`: the upload stops halfway until the firmware has confirmed its boot, as rtlsim's flash trace shows; it went by the clock, and on a busy machine it failed 6 times of 40 | `update-confirm` | |
+| `lib/fwcli.py`: a command's answer ends at its first prompt. When the firmware said something right behind it, of a link or of spanning tree, the test waited 10 s for another prompt, in vain | `console-prompt` | |
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
 | `fw/test_boot.py` hears all of the older firmware's `sfp` reply: it failed on right answers, at random with two SFP cages and always with one | `test-boot-waits` | |
 | `fabric/golden`: the 8x's IGMP flows are today's, as the SWGT024's; `make core` failed there | `flow-goldens-8x` | |

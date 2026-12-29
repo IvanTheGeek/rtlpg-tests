@@ -13,13 +13,14 @@ and oldnew can't disagree on what an old command means.
     cli.get("state.l2")		# {path: value}, an object-model image only
 
 send(line) is the test's own console: the tests drive several kinds
-(fw/console.py's Console, rtlswitch's labs, oldnew's bench).
+(console.py's Console, rtlswitch's labs, oldnew's bench).
 """
-import json, os, re, sys, time
+import json, os, re, sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "oldnew"))
 import paths  # noqa: E402,F401  (ovs-rtlpg's libraries on sys.path)
 import translate  # noqa: E402
+from console import PROMPT  # noqa: E402
 
 PROBE = "get port.1.pvid"
 
@@ -115,22 +116,13 @@ class FwCli:
         return what.post(v, m, self.r)
 
 
-# An object-model prompt: "*> " while the candidate differs, "[confirm N] "
-# in a window. The old firmware's is "\n> ".
-PROMPT = re.compile(rb"\n(\[confirm \d+\] )?\*?> $")
-
-
 def console_sender(c, timeout=10):
-    """send(line) for a fw/console.py Console (rtlswitch's labs have one):
-    the reply up to the next prompt, either firmware's."""
+    """send(line) for a console.py Console (rtlswitch's labs have one): the
+    reply up to its prompt, either firmware's. News of a link or of spanning
+    tree may come right behind the prompt; the log has it, the reply doesn't."""
     def send(line):
         start = len(c.log)
         c.send(line)
-        end = time.time() + timeout
-        while time.time() < end:
-            if not c.expect(b"> ", max(0.1, end - time.time())):
-                break
-            if PROMPT.search(c.log[start:]):
-                break
-        return c.log[start:].decode(errors="replace")
+        end = PROMPT.search(c.log, start).end() if c.expect(PROMPT, timeout) else None
+        return c.log[start:end].decode(errors="replace")
     return send
