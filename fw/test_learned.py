@@ -40,7 +40,7 @@ def main():
     try:
         b.wait_uart(PROMPT, 30_000_000)
         b.advance(b.now + 10_000)
-        fw = fwcli.FwCli(lambda line: b.console(line, b.now + 3_000_000)[1] or "", a.board)
+        fw = fwcli.FwCli(lambda line: b.console(line, b.now + 3_000_000)[1], a.board)
 
         def talk(port, *hosts):
             for h in hosts:

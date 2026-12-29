@@ -103,12 +103,8 @@ def main():
     hosts, macs = {}, (f"02eeee0000{n:02x}" for n in itertools.count(1))
 
     def register():
-        """All ports' states. If spanning tree says something right after the prompt, fw.cmd() waits 10 s for another prompt; this one second"""
-        look = fwcli.console_sender(lab.console, timeout=1)
-        for _ in range(10):
-            if m := re.search(r"VAL: 0x([0-9a-f]{8})", look("regget 5310")):
-                return int(m[1], 16)
-        raise SystemExit("port_states: no answer to regget")
+        """All ports' states"""
+        return int(re.search(r"VAL: 0x([0-9a-f]{8})", fw.cmd("regget 5310"))[1], 16)
 
     def state():
         return register() >> SHIFT & 3

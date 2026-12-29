@@ -63,7 +63,7 @@ def main():
     try:
         b.wait_uart(PROMPT, 30_000_000)
         b.advance(b.now + 10_000)
-        fw = fwcli.FwCli(lambda line: b.console(line, b.now + 3_000_000)[1] or "", a.board)
+        fw = fwcli.FwCli(lambda line: b.console(line, b.now + 3_000_000)[1], a.board)
         if not fw.om:
             got = shown(fw)
             check(got == ("Down", None), f"no cable: port 1 show has the link down {got}")

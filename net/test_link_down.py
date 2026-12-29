@@ -76,7 +76,7 @@ def main():
         net.start(ready=PROMPT)
         eth0("h3", "down")
         macs = {h: net.sh(h, "cat", "/sys/class/net/eth0/address").stdout.strip() for h in ("h1", "h2")}
-        fw = fwcli.FwCli(fwcli.console_sender(net.labs["a"].console, timeout=2))	# a link's news may follow the prompt
+        fw = fwcli.FwCli(fwcli.console_sender(net.labs["a"].console))
         time.sleep(1)
         ok, got = reached(), known()
         check(ok and got == {"h1": 1, "h2": 2}, f"h1 and h2 talk: the switch has them on ports 1 and 2 {got}")

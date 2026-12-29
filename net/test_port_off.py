@@ -57,7 +57,7 @@ def main():
 
     def addresses(net):
         for sw in "ab":
-            fw[sw] = fwcli.FwCli(fwcli.console_sender(net.labs[sw].console, timeout=2))	# a link's news may follow the prompt
+            fw[sw] = fwcli.FwCli(fwcli.console_sender(net.labs[sw].console))
             fw[sw].config(f"ip {IP[sw]}")
 
     def reaches(host):
