@@ -6,6 +6,16 @@ generations. Use [fwcli](lib/fwcli.py) for CLI detection and
 [translate](oldnew/translate.py) for legacy and object-model mappings.
 Cover translation changes with samples and unit tests.
 
+A test waits for a sign that a thing is done, never for a time that should be
+enough, and gives up after a minute or so. On a busy machine the firmware,
+Open vSwitch and a host's own program each stand still for longer than any
+pause now and then. [waits](lib/waits.py) has the helpers. A setting is in
+force once the switch has answered a ping that was sent after it (`settled()`).
+That a host doesn't get a frame is certain once it has got a later one of the
+same sender. A test tries a thing again only for a reason that it can see, such
+as an address that has aged out meanwhile by rtlsim's trace: without one, a
+second try hides a fault that comes only now and then.
+
 ## Part of the shared development system
 
 This suite, the `RTLPlayground` fork and `ovs-rtlpg` are one project. Read their
