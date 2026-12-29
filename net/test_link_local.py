@@ -156,13 +156,12 @@ def main():
     def root(mac, tag=""):
         """Host 1 is a root bridge, a BPDU a second, until the firmware has it as the root and both ports forward. Then Open
         vSwitch does what it says."""
-        def there():
+        def taken():
             hosts["1"].send("00", bpdu("0000" + mac, tag))
             time.sleep(1)
             v = fw.read("stp status")
-            return (v.get("state.stp.root_port") == "1" and mac in v.get("state.stp.root", "").replace(":", "")
-                    and states() & FORWARDING == FORWARDING)
-        return until(there, 180) and in_force() is None
+            return v.get("state.stp.root_port") == "1" and mac in v.get("state.stp.root", "").replace(":", "")
+        return until(taken) and until(lambda: taken() and states() & FORWARDING == FORWARDING, 180) and in_force() is None
 
     def states():
         m = re.search(r"VAL: 0x([0-9a-f]+)", fw.cmd("regget 5310"))
