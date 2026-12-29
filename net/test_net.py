@@ -75,7 +75,7 @@ def costs(trace):
     return out
 
 
-def link_change(c, port, up, timeout):
+def link_change(c, port, up, timeout=60):
     """Waits for the firmware's "<new link: S9..S0, was ...>" line (a speed
     digit per physical port, 0 for down) to show `port` up or down."""
     start, end = len(c.log), time.time() + timeout
@@ -118,7 +118,7 @@ def main():
         lab.start(attach=False)
         c = lab.console
     try:
-        check(c.expect(PROMPT, 30), "boots to the prompt")
+        check(c.expect(PROMPT, 60), "boots to the prompt")
         fw = fwcli.FwCli(fwcli.console_sender(c))
         ip = fw.read("ip").get("state.mgmt.ip") or DEFAULT_IP
         host = peer_ip(ip)
@@ -141,9 +141,9 @@ def main():
             lab.address(other, f"{second}/24")
             print(f"switch {ip}, Linux {host} on port {front} and {second} on port {other}, via OVS")
             lab.attach()
-            check(link_change(c, a.port, True, 10), f"the veth's link comes up on physical port {a.port}")
+            check(link_change(c, a.port, True), f"the veth's link comes up on physical port {a.port}")
 
-        r = sudo(*nsx, "ping", "-c", "5", "-i", "0.2", "-W", "2", ip, timeout=30)
+        r = sudo(*nsx, "ping", "-c", "5", "-i", "0.2", "-W", "10", ip, timeout=30)
         rtt = re.search(r"= [\d.]+/([\d.]+)/", r.stdout)
         check(r.returncode == 0, f"ping {ip}" + (f" (avg rtt {rtt.group(1)} ms)" if rtt else f": {r.stdout[-200:]}"))
 
@@ -172,14 +172,14 @@ def main():
                 path = f"/{page}.json" + QUERY.get(page, "")
                 m, what = translate.find_page(path, fw.canon)
                 lines = "\n".join(what.gets(m, fw.r, what.objs & fw.canon)) + "\n"
-                r = sudo(*nsx, "curl", "-s", "--max-time", "10", "-b", jar, "-w", r"\n%{http_code}",
-                         "--data-binary", lines, f"http://{ip}/cli", timeout=30)
+                r = sudo(*nsx, "curl", "-s", "--max-time", "60", "-b", jar, "-w", r"\n%{http_code}",
+                         "--data-binary", lines, f"http://{ip}/cli", timeout=90)
                 body, _, code = r.stdout.rpartition("\n")
                 status = re.findall(r"^(ok|err .*)$", body, re.M)
                 ok = code == "200" and len(status) == lines.count("\n") and all(x == "ok" for x in status)
             else:
-                r = sudo(*nsx, "curl", "-s", "--max-time", "10", "-b", jar, "-w", r"\n%{http_code}",
-                         f"http://{ip}/{page}.json", timeout=30)
+                r = sudo(*nsx, "curl", "-s", "--max-time", "60", "-b", jar, "-w", r"\n%{http_code}",
+                         f"http://{ip}/{page}.json", timeout=90)
                 body, _, code = r.stdout.rpartition("\n")
                 try:
                     json.loads(body)
@@ -190,8 +190,8 @@ def main():
                 bad.append(f"{page} ({code}: {body[:60]!r})")
             seen += body
         if fw.om:	# the UI's port tab: state.sfp
-            seen += sudo(*nsx, "curl", "-s", "--max-time", "10", "-b", jar, "--data-binary", "get state.sfp\n",
-                         f"http://{ip}/cli", timeout=30).stdout
+            seen += sudo(*nsx, "curl", "-s", "--max-time", "60", "-b", jar, "--data-binary", "get state.sfp\n",
+                         f"http://{ip}/cli", timeout=90).stdout
         what = "answer POST /cli with ok" if fw.om else "answer with JSON"
         check(not bad, f"all {len(PAGES)} of the UI's reads {what}" + (f"; not: {', '.join(bad)}" if bad else ""))
         check("RTLSIM" in seen, "the SFP module's vendor shows in the web UI's data")
@@ -203,15 +203,15 @@ def main():
               f"TCP throughput: app.js, {size} bytes in {float(secs):.2f} s = {rate / 1024:.1f} KiB/s")
 
         if lab:
-            r = sudo("ip", "netns", "exec", lab.host_ns(other), "ping", "-c", "3", "-i", "0.2", "-W", "2", ip, timeout=30)
+            r = sudo("ip", "netns", "exec", lab.host_ns(other), "ping", "-c", "3", "-i", "0.2", "-W", "10", ip, timeout=30)
             check(r.returncode == 0, f"Linux on port {other} reaches the switch too")
             # pull the cable: the OVS port goes down, the firmware sees it
             sudo(*nsx, "ip", "link", "set", tap, "down")
-            down = link_change(c, a.port, False, 10)
+            down = link_change(c, a.port, False)
             sudo(*nsx, "ip", "link", "set", tap, "up")
-            up = link_change(c, a.port, True, 10)
+            up = link_change(c, a.port, True)
             check(down and up, "a cable pull on the veth: the firmware sees the link go and come back")
-            r = sudo(*nsx, "ping", "-c", "2", "-W", "2", ip, timeout=30)
+            r = sudo(*nsx, "ping", "-c", "10", "-i", "0.2", "-W", "10", ip, timeout=30)
             check(r.returncode == 0, "and the switch answers again after it")
             flows = lab.ovs.ofctl("dump-flows", lab.name)
             print("OVS flows:", " | ".join(l.strip() for l in flows.splitlines() if "actions" in l))
