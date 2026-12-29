@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first sixteen fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first seventeen fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -13,6 +13,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
 | `net/test_lag.py` too: with one cable of a LAG pulled, the switch still knows who is behind it, and with both no longer | `lag-link-down`, on top of `lag` | |
 | `net/test_spare_cable.py`: two switches with two cables between them and spanning tree on: what the switch sends by itself leaves by the working cable alone, and the spare one takes over. And `oldnew`'s `config` scenario waits up to 10 s for an answer that comes later than before, since `stp on` holds the page's own port too | `spare-cable` | |
+| `net/test_three_switches.py`: three switches in a row with spanning tree on: whichever end is the root, the other one stays in reach | `three-switches` | |
 | `net/test_port_off.py`: a port switched off in the firmware is down, at both ends | `port-off` | |
 | `fw/test_port_status.py`: the firmware says of a copper port's link what it is, on the console and by LLDP | `port-status` | |
 | `fw/test_port_speed.py`: a port's speed and duplex setting changes its link, and the firmware lists what the other end offers; `net/test_port_off.py`: a port set to a speed that the other end doesn't have is down at both ends | `port-speed` | |
