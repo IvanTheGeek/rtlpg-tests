@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first seventeen fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first eighteen fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -10,6 +10,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_loop_neighbour.py`: loop detection on two switches that one cable joins | `loop-neighbour` | [#1](https://github.com/sirmick/rtlpg-tests/pull/1) |
 | `net/test_switching.py`: hosts stay known when Open vSwitch connects anew | `switching-reconnect` | [#2](https://github.com/sirmick/rtlpg-tests/pull/2) |
 | `net/test_link_local.py`: BPDUs, LLDP and LACP frames go no further than the switch, which knows who sent them | `link-local` | |
+| `net/test_port_states.py`: what a port passes and learns in each of spanning tree's states, and that the switch knows who is there once spanning tree opens the port | `learning-state` | |
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
 | `net/test_lag.py` too: with one cable of a LAG pulled, the switch still knows who is behind it, and with both no longer | `lag-link-down`, on top of `lag` | |
 | `net/test_spare_cable.py`: two switches with two cables between them and spanning tree on: what the switch sends by itself leaves by the working cable alone, and the spare one takes over. And `oldnew`'s `config` scenario waits up to 10 s for an answer that comes later than before, since `stp on` holds the page's own port too | `spare-cable` | |
