@@ -48,7 +48,7 @@ that an update is safe on a real switch. The bench is the last gate.
 
 | Where | What |
 |---|---|
-| `lib/` | `paths.py` (where ovs-rtlpg and RTLPlayground are), `console.py` (what the firmware's console looks like: prompt, address, MAC, the switch-init write), `fwcli.py` (the two CLIs) |
+| `lib/` | `paths.py` (where ovs-rtlpg and RTLPlayground are), `console.py` (what the firmware's console looks like: prompt, address, MAC, the switch-init write), `fwcli.py` (the two CLIs), `waits.py` (waiting for a thing to happen, not for a time; `test_waits.py` is its own test) |
 | `fw/` | the boot against silicon, LACP, the NIC ring, the console ring, control mode's holds |
 | `net/` | Linux against the firmware: TCP/IP, switching, topologies, IGMP, loop detection, the random number in logins and DHCP, uIP hardening, web update; `hardware/` the same probes for a real switch |
 | `fabric/` | the flows the firmware's configurations compile to, against goldens |
