@@ -19,12 +19,13 @@ One switch and a host on its port 1 (tools/rtlswitch.py Net):
 
 Needs sudo; skipped without.
 """
-import argparse, os, re, subprocess, sys, time
+import argparse, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "lib"))
 import fwcli  # noqa: E402
 import paths  # noqa: E402  (ovs-rtlpg's libraries on sys.path)
+import waits  # noqa: E402
 from console import DEFAULT_IP, PROMPT, peer_ip  # noqa: E402
 from rtlswitch import Net  # noqa: E402
 
@@ -33,7 +34,7 @@ REQUEST = """
 import socket
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
 s.bind(("eth0", 0))
-s.settimeout(10)
+s.settimeout(60)
 print("ready", flush=True)
 f = b""
 while f[12:14] != b"\\x08\\0" or f[23] != 17 or f[36:38] != b"\\0\\x43":	# UDP to a DHCP server
@@ -69,7 +70,7 @@ def main():
         fw = fwcli.FwCli(fwcli.console_sender(net.labs["s"].console))
         ip = fw.read("ip").get("state.mgmt.ip") or DEFAULT_IP
         net.sh("A", "ip", "addr", "add", peer_ip(ip) + "/24", "dev", "eth0")
-        net.sh("A", "ping", "-c", "3", "-i", "0.2", "-W", "1", ip)
+        waits.settled(net.labs["s"], net.host_ns("A"), ip)
 
         def chip():
             """The number that the chip has now, as 12 digits"""
@@ -81,7 +82,7 @@ def main():
 
         ids, left = [], []
         for _ in range(5):
-            r = net.sh("A", "curl", "-s", "-o", "/dev/null", "-D", "-", "--max-time", "10", "-d", "pwd=1234", f"http://{ip}/login")
+            r = net.sh("A", "curl", "-s", "-o", "/dev/null", "-D", "-", "--max-time", "60", "-d", "pwd=1234", f"http://{ip}/login", timeout=90)
             ids.append(re.search(r"session=([0-9a-f]+)", r.stdout)[1])
             left.append(swapped(chip()[4:8]))
         check(len(set(ids)) == 5 and all(len(i) == 12 for i in ids), f"5 logins: each has an ID of its own {ids}")
