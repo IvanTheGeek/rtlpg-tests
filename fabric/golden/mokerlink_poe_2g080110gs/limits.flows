@@ -3,12 +3,13 @@ meter=28 kbps burst bands=type=drop rate=1000 burst_size=66
 meter=30 pktps burst bands=type=drop rate=200 burst_size=200
 meter=31 pktps burst bands=type=drop rate=50 burst_size=50
 meter=101 kbps burst bands=type=drop rate=4096 burst_size=1024
+meter=102 kbps burst bands=type=drop rate=10240 burst_size=525
 meter=203 kbps burst bands=type=drop rate=512 burst_size=525
 table=0,priority=270,dl_dst=01:80:c2:00:00:02,metadata=0x0/0x4000 actions=load:0x1->OXM_OF_METADATA[14],resubmit(,0)
 table=0,priority=200,in_port=1,vlan_vid=0x0000 actions=resubmit(,4),push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0x7ff/0x7ff,goto_table:1
 table=0,priority=200,in_port=1,vlan_vid=0x1000 actions=resubmit(,4),set_field:4097->vlan_vid,write_metadata:0x3ff/0x7ff,goto_table:1
-table=0,priority=200,in_port=2,vlan_vid=0x0000 actions=push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0x7ff/0x7ff,goto_table:1
-table=0,priority=200,in_port=2,vlan_vid=0x1000 actions=set_field:4097->vlan_vid,write_metadata:0x3ff/0x7ff,goto_table:1
+table=0,priority=200,in_port=2,vlan_vid=0x0000 actions=resubmit(,4),push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0x7ff/0x7ff,goto_table:1
+table=0,priority=200,in_port=2,vlan_vid=0x1000 actions=resubmit(,4),set_field:4097->vlan_vid,write_metadata:0x3ff/0x7ff,goto_table:1
 table=0,priority=200,in_port=3,vlan_vid=0x0000 actions=push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0xff3/0x3fff,goto_table:1
 table=0,priority=200,in_port=3,vlan_vid=0x1000 actions=set_field:4097->vlan_vid,write_metadata:0xbf3/0x3fff,goto_table:1
 table=0,priority=200,in_port=4,vlan_vid=0x0000 actions=push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0xff3/0x3fff,goto_table:1
@@ -24,7 +25,7 @@ table=0,priority=200,in_port=8,vlan_vid=0x1000 actions=set_field:4097->vlan_vid,
 table=0,priority=200,in_port=9,vlan_vid=0x0000 actions=push_vlan:0x8100,set_field:4097->vlan_vid,write_metadata:0x7ff/0x7ff,goto_table:1
 table=0,priority=200,in_port=9,vlan_vid=0x1000 actions=set_field:4097->vlan_vid,write_metadata:0x3ff/0x7ff,goto_table:1
 table=0,priority=100,in_port=1,vlan_vid=0x1001 actions=resubmit(,4),write_metadata:0x3ff/0x3ff,goto_table:1
-table=0,priority=100,in_port=2,vlan_vid=0x1001 actions=write_metadata:0x3ff/0x3ff,goto_table:1
+table=0,priority=100,in_port=2,vlan_vid=0x1001 actions=resubmit(,4),write_metadata:0x3ff/0x3ff,goto_table:1
 table=0,priority=100,in_port=3,vlan_vid=0x1001 actions=write_metadata:0xbf3/0x3bff,goto_table:1
 table=0,priority=100,in_port=4,vlan_vid=0x1001 actions=write_metadata:0xbf3/0x3bff,goto_table:1
 table=0,priority=100,in_port=5,vlan_vid=0x1001 actions=write_metadata:0x3ff/0x3ff,goto_table:1
@@ -48,6 +49,7 @@ table=4,priority=2,dl_type=0x0800,nw_proto=2 actions=drop
 table=4,priority=2,dl_type=0x0806,arp_op=1 actions=drop
 table=4,priority=2,dl_type=0x8899 actions=drop
 table=4,priority=1,in_port=1 actions=meter:101
+table=4,priority=1,in_port=2 actions=meter:102
 table=5,priority=2,in_port=1,dl_dst=ff:ff:ff:ff:ff:ff actions=meter:25
 table=5,priority=1,in_port=1,dl_dst=01:00:00:00:00:00/01:00:00:00:00:00 actions=meter:28
 table=5,priority=1,in_port=2,dl_dst=00:00:00:00:00:00/01:00:00:00:00:00 actions=meter:31

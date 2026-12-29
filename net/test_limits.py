@@ -14,6 +14,9 @@ is none for that kind, that port or that other end:
   alone; one on multicast to a group that is in the address table, too;
 - a port takes in no more than its rate of all kinds together, with drop and
   with flow control, but ARP requests get in as many as come;
+- of many frames at once, one that drops the rest lets the first 64 KB in,
+  whatever its rate, as an RTL8372 does. With flow control a switch has the
+  sender wait and loses none; here a quarter of a second's worth gets in;
 - a port sends out no more than its rate, while the others send out all of the
   same broadcasts; and so does a port of a LAG, but not the LAG's other port;
 - a limit of 80 Mbit/s holds, too, though the firmware gives the chip's meter a
@@ -73,6 +76,27 @@ while (now := time.time()) < start + 1.6:
         got[k] = got.get(k, 0) + 1
 print(json.dumps(got))
 """ % SIZE
+# 80 frames of 1,500 bytes, as fast as they go, about what Open vSwitch's socket for a port can hold; and at another host how
+# many came in, and in how many ms
+AT_ONCE = """
+import socket, sys, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b7))
+s.bind(("eth0", 0x88b7))
+if sys.argv[1] == "send":
+    for _ in range(80):
+        s.send(b"\\xff" * 6 + bytes((2, 0xee, 0, 8, 0, 1)) + b"\\x88\\xb7" + bytes(1486))
+    sys.exit()
+s.settimeout(10)
+print("ready", flush=True)
+times = []
+try:
+    while True:
+        s.recv(64)
+        times.append(time.monotonic())
+        s.settimeout(0.3)
+except TimeoutError:
+    print(len(times), (times[-1] - times[0]) * 1000 if times else 0)
+"""
 # 5 s of TCP: how much got through in the last 4
 RECEIVE = """
 import socket, time
@@ -133,6 +157,18 @@ def main():
     def about(n, want):
         return 0.85 * want <= n <= 1.15 * want
 
+    def at_once(no_loss=False):
+        """How many of h2's 80 frames at once get to h4, and in how many ms. Tried again when that takes long, for the limit lets
+        more in meanwhile, or when some get lost that shouldn't: on a busy machine Open vSwitch may not take them in time"""
+        for _ in range(8):
+            p = start("h4", AT_ONCE, "receive")
+            p.stdout.readline()
+            start("h2", AT_ONCE, "send").wait(10)
+            n, ms = map(float, p.communicate()[0].split())
+            if n == 80 if no_loss else ms < 5:
+                break
+        return int(n), ms
+
     try:
         net.start(ready=PROMPT)
         fw = fwcli.FwCli(fwcli.console_sender(net.labs["s"].console))
@@ -170,7 +206,18 @@ def main():
         n = sum(got[3, s, "all"] for s in (1, 2))
         check(about(n, 64), f"port 3 sends out 512 kbit/s: {n} frames a second get to h3, 64 are that")
 
-        fw.config("bw in 1 off", "bw in 2 off", "lag 1 3 4")
+        fw.config("bw in 1 off", "bw out 3 off")
+        for rate in 1024, 5120, 20480:
+            fw.config(f"bw in 2 {rate:04x}", "bw in 2 drop")
+            time.sleep(0.8)
+            n, ms = at_once()
+            check(43 <= n <= 45 + ms * rate / 12000, f"port 2 takes in {rate} kbit/s and drops the rest: of 80 frames of 1,500 bytes at once {n} get in, 43 are 64 KB")
+        fw.config("bw in 2 1400")		# flow control goes on with it
+        time.sleep(0.8)
+        n, _ = at_once(no_loss=True)
+        check(n == 80, f"5120 kbit/s with flow control, which a switch loses none by: of the 80 {n} get in")
+
+        fw.config("bw in 2 off", "bw out 3 0200", "lag 1 3 4")
         got = traffic(("many",), senders=(1,))
         n, other = got[3, 1, "all"], got[4, 1, "all"]
         check(about(n, 64) and 200 < other < 900 and got[2, 1, "all"] > 500,
