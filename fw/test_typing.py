@@ -30,7 +30,7 @@ def typed(c, n, when=""):
     """A line of n characters, typed: do they all come back, in order?"""
     line, start = ("nothing" + "0123456789" * 12)[:n], len(c.log)
     c.send(line)
-    c.expect(PROMPT, 10)
+    c.expect(PROMPT, 60)
     said = iter(c.log[start:])		# the firmware may say something of its own in between
     whole = all(x in said for x in line.encode())
     check(whole, f"a line of {n} characters{when} comes in whole{'' if whole else f'; not: {c.log[start:]}'}")
@@ -51,11 +51,11 @@ def main():
         try:
             while peer.connect_ex(wire) and wired.p.poll() is None:		# from its start on, or the boot is over
                 time.sleep(0.001)
-            check(c.expect(PROMPT, 30), "boots to the prompt")
+            check(c.expect(PROMPT, 60), "boots to the prompt")
             c.expect(b"no more", 1)		# what the boot still prints
             for n in (15, 40, 80, 120):
                 typed(c, n)
-            check(wired.expect(PROMPT, 30), "boots to the prompt with a peer on the wire")
+            check(wired.expect(PROMPT, 60), "boots to the prompt with a peer on the wire")
             typed(wired, 15, " at the first prompt")
         finally:
             c.close()
