@@ -13,13 +13,14 @@ its port 4 go down and come back. A cable that was pulled at a's end while the
 port was on stays pulled when it is switched off and on.
 Needs sudo; skipped without it.
 """
-import argparse, os, subprocess, sys, time
+import argparse, os, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
 import fwcli
 from console import PROMPT
+from waits import settled, until
 
 failures = 0
 IP = {"a": "192.168.2.2", "b": "192.168.2.3", "h1": "192.168.2.11", "h2": "192.168.2.12", "h3": "192.168.2.13"}
@@ -29,15 +30,6 @@ def check(cond, msg):
     global failures
     print(("PASS  " if cond else "FAIL  ") + msg)
     failures += not cond
-
-
-def until(cond, timeout=5):
-    end = time.time() + timeout
-    while not cond():
-        if time.time() > end:
-            return False
-        time.sleep(0.1)
-    return True
 
 
 def main():
@@ -70,14 +62,15 @@ def main():
         return fw[sw].read("stat").get(f"state.port.{port}.link")
     try:
         net.start(ready=PROMPT, after_boot=addresses)
-        time.sleep(1)
-        check(reaches("h2") and reaches("h3"), "h1 on a reaches h2 there and h3 on b")
+        for h, sw in ("h1", "a"), ("h2", "a"), ("h3", "b"):
+            settled(net.labs[sw], net.host_ns(h), IP[sw])
+        check(until(lambda: reaches("h2") and reaches("h3")), "h1 on a reaches h2 there and h3 on b")
 
         fw["a"].config("port 2 off")
         ok = until(lambda: carrier("h2") == "0")
         check(ok and carrier("h1") == "1", "a's port 2 off: h2 has no link, h1 still has one")
-        check(link("a", 2) == "down" and link("a", 1) == "up", "a's firmware says so, too")
-        check(not reaches("h2") and reaches("h3"), "h1 doesn't reach h2, but h3")
+        check(until(lambda: link("a", 2) == "down") and link("a", 1) == "up", "a's firmware says so, too")
+        check(not reaches("h2") and until(lambda: reaches("h3")), "h1 doesn't reach h2, but h3")
         fw["a"].config("port 2 auto")
         ok = until(lambda: carrier("h2") == "1" and link("a", 2) == "up")
         check(ok and until(lambda: reaches("h2")), "on again: h2 has its link back, a's firmware says so, and h1 reaches it")
@@ -89,11 +82,11 @@ def main():
 
         net.link("a.4", False)
         until(lambda: link("a", 4) == "down")
-        fw["a"].config("port 4 off")
-        time.sleep(0.5)
-        fw["a"].config("port 4 auto")
-        time.sleep(1)
-        check(link("a", 4) == link("b", 4) == "down", "a cable pulled, the port switched off and on: still no link")
+        fw["a"].config("port 4 off", "port 2 off")		# port 2 goes along, and shows when that is done
+        until(lambda: carrier("h2") == "0" and link("a", 2) == "down")
+        fw["a"].config("port 4 auto", "port 2 auto")
+        ok = until(lambda: link("a", 2) == "up" and reaches("h2"))
+        check(ok and link("a", 4) == link("b", 4) == "down", "a cable pulled, the port switched off and on: still no link")
         net.link("a.4", True)
         check(until(lambda: link("a", 4) == link("b", 4) == "up") and until(lambda: reaches("h3")), "the cable back in: h1 reaches h3")
     finally:
