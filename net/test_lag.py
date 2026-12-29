@@ -4,12 +4,14 @@
     net/test_lag.py IMAGE [--bond] [--rtlsim build/rtlsim]
 
 Switches a and b (tools/rtlswitch.py Net), two cables between their front ports
-3 and 4, host h1 on a.1 and h2 on b.1, configured only through the firmware's
-CLI (lib/fwcli.py). With a static LAG on both switches, checks:
+3 and 4, hosts h1 on a.1, h3 on a.2 and h2 on b.1, configured only through the
+firmware's CLI (lib/fwcli.py). With a static LAG on both switches, checks:
 - a broadcast of h1's reaches h2 once: the two cables aren't a loop;
 - h1 reaches h2, and a's l2 table has it behind the LAG;
 - the broadcasts of 40 senders are spread over both cables, and b knows the
   senders behind the LAG until they have been silent for its ageing time;
+- 40 addresses behind h2 that say no more: either cable pulled, a knows them all,
+  and h3 hears nothing of what h1 sends them; both pulled, a knows none;
 - either cable pulled, h1 still reaches h2, and b's own address.
 Then with LACP on both: both ports get into the LAG; a broadcast, and either
 cable pulled, as before. But then the firmware takes the port out of the LAG,
@@ -35,14 +37,15 @@ from console import PROMPT
 
 failures = 0
 IP = {"a": "192.168.2.2", "b": "192.168.2.3", "h1": "192.168.2.11", "h2": "192.168.2.12", "p3": "192.168.2.13"}
-# In a host's namespace: COUNT broadcasts, each from a MAC of its own; and how many come to DEV in a second. The
-# EtherType is one for local use; 0x88b5, the other, is the firmware's own announcements'
+# In a host's namespace: COUNT broadcasts, each from a MAC of its own, or with "to" a frame to each of these; and how many
+# come to DEV in a second. The EtherType is one for local use; 0x88b5, the other, is the firmware's own announcements'
 SEND = """
 import socket, sys
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
 s.bind(("eth0", 0))
 for i in range(int(sys.argv[1])):
-    s.send(b"\\xff" * 6 + bytes((2, 0xee, 0, 0, 0, i)) + b"\\x88\\xb6" + bytes(46))
+    one = bytes((2, 0xee, 0, 0, 0, i))
+    s.send((one + s.getsockname()[4] if "to" in sys.argv else b"\\xff" * 6 + one) + b"\\x88\\xb6" + bytes(46))
 """
 HEAR = """
 import socket, sys, time
@@ -101,13 +104,18 @@ class Bench:
             self.net.sh("h1", "ip", "neigh", "flush", "dev", "eth0", "nud", "all")
         return until(lambda: self.net.sh("h1", "ping", "-c", "3", "-i", "0.1", "-W", "1", IP[host]).returncode == 0, 10)
 
+    def heard(self, sender, how, hosts, dev="eth0"):
+        """The sender sends (SEND's arguments): how many get to each of the hosts"""
+        ears = [subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.net.host_ns(h), sys.executable, "-c", HEAR, dev],
+                                 stdout=subprocess.PIPE, text=True) for h in hosts]
+        for p in ears:
+            p.stdout.readline()
+        self.net.sh(sender, sys.executable, "-c", SEND, *how, check=True)
+        return [int(p.communicate()[0]) for p in ears]
+
     def broadcasts(self, n, host, dev="eth0"):
         """h1 sends n: how many get to the host"""
-        p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.net.host_ns(host), sys.executable, "-c", HEAR, dev],
-                             stdout=subprocess.PIPE, text=True)
-        p.stdout.readline()
-        self.net.sh("h1", sys.executable, "-c", SEND, str(n), check=True)
-        return int(p.communicate()[0])
+        return self.heard("h1", [str(n)], [host], dev)[0]
 
     def ports(self, *want):
         """Within 20 s, LACP has these ports in LAG 1 on every switch"""
@@ -116,7 +124,8 @@ class Bench:
 
 def between_switches(a):
     b = Bench(a, {"switches": {"a": {}, "b": {"args": ["--ageing", "8"]}}, "links": [["a.3", "b.3"], ["a.4", "b.4"]],
-                  "hosts": {"h1": {"port": "a.1", "ip": IP["h1"] + "/24"}, "h2": {"port": "b.1", "ip": IP["h2"] + "/24"}}}, "lag 1 3 4")
+                  "hosts": {"h1": {"port": "a.1", "ip": IP["h1"] + "/24"}, "h2": {"port": "b.1", "ip": IP["h2"] + "/24"}, "h3": {"port": "a.2"}}},
+              "lag 1 3 4")
     net = b.net
 
     def sent():
@@ -144,10 +153,29 @@ def between_switches(a):
         each = [y - x for x, y in zip(before, sent())]
         check(got == 40 and min(each) > 5, f"40 senders' broadcasts reach h2 once each ({got}), over both cables ({each[0]} and {each[1]})")
 
-        def known():
-            return sum(k.startswith("state.l2.02:ee:") and "lag 1" in v for k, v in b.fw["b"].read("l2").items())
+        def known(name="b"):
+            return sum(k.startswith("state.l2.02:ee:") and "lag 1" in v for k, v in b.fw[name].read("l2").items())
         got = known()
         check(got == 40 and until(lambda: not known(), 25), f"b knows {got} of them behind the LAG, and none once they have aged out")
+
+        def port(f, what):
+            return b.fw["a"].read("stat").get(f"state.port.{f}.{what}")
+        b.heard("h2", ["40"], ["h1"])		# the same addresses, behind h2 now
+        got = known("a")
+        for f in "34":
+            net.link(f"a.{f}", False)
+            until(lambda: port(f, "link") == "down", 10)
+            got = got, known("a"), *b.heard("h1", ["40", "to"], ["h2", "h3"])
+            check(got == (40, 40, 40, 0), f"40 silent addresses behind the LAG, the cable between the ports {f} pulled: a knew and "
+                  f"knows {got[:2]}, and of h1's frame to each h2 gets {got[2]}, h3 {got[3]}")
+            net.link(f"a.{f}", True)
+            until(lambda: port(f, "link") == "up", 10)
+            got = known("a")
+        for up in (False, True):
+            for e in ("a.3", "a.4"):
+                net.link(e, up)
+            if not up:
+                check(got == 40 and until(lambda: not known("a"), 10), f"both cables pulled: a knew {got}, and now none of them")
         b.reaches("b")
         for host in ("h2", "b"):
             net.sh("h1", "ip", "neigh", "change", IP[host], "dev", "eth0", "nud", "permanent", check=True)
