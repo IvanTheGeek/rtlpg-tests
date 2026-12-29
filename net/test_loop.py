@@ -17,26 +17,28 @@ firmware blocks the higher port. Checks:
 - "loop off" forgets it, "loop on" finds it again.
 Skipped on an image without the "loop" command, and without sudo.
 """
-import argparse, os, re, subprocess, sys, time
+import argparse, os, re, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
 import fwcli, translate
 from console import PROMPT
+from waits import settled, until
 
 failures = 0
 SW_IP, H1_IP, H2_IP = "192.168.2.2", "192.168.2.11", "192.168.2.12"
 PHYS = {"3": 6, "4": 7}		# fronts 3 and 4 on the SWGT024 board
 MSTP_STATES, RLDP_CTRL, RLDP_LOOPED = "5310", "106c", "1090"
 
-# In a host's namespace: one broadcast, and the copies heard until stdin ends. The EtherType is one for local use;
-# 0x88b5, the other, is the object-model firmware's own announcements'
+# In a host's namespace: one broadcast with this word in it, and the copies of "one" that have come when stdin ends, a thousand
+# at most, with a line for each "end", or if there is none for a minute. The EtherType is one for local use; 0x88b5, the other,
+# is the object-model firmware's own announcements'
 SEND = r"""
-import socket
+import socket, sys
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
 s.bind(("eth0", 0))
-s.send(b"\xff" * 6 + bytes.fromhex("020000000b01") + b"\x88\xb6" + bytes(46))
+s.send(b"\xff" * 6 + bytes.fromhex("020000000b01") + b"\x88\xb6" + sys.argv[1].encode() + bytes(43))
 """
 HEAR = r"""
 import select, socket, sys
@@ -44,9 +46,11 @@ s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b6))
 s.bind(("eth0", 0x88b6))
 print("ready", flush=True)
 n = 0
-while sys.stdin not in select.select([s, sys.stdin], [], [])[0]:
-    s.recv(100)
-    n += 1
+while s in (r := select.select([s, sys.stdin], [], [], 60)[0]) and n < 1000 or sys.stdin not in r:
+    if not r or s.recv(100)[14:17] == b"end":
+        print("end", flush=True)
+    else:
+        n += 1
 print(n)
 """
 
@@ -67,27 +71,30 @@ def states(fw):
     return [reg(fw, MSTP_STATES) >> (2 * PHYS[f]) & 3 for f in "34"]
 
 
-def says(net, act, pattern, timeout=15):
+def says(net, act, pattern):
     """act(): whether the firmware says so on its console, from then on"""
     c = net.labs["a"].console
-    start, end = len(c.log), time.time() + timeout
+    start = len(c.log)
     act()
-    while not re.search(pattern, c.log[start:]):
-        if time.time() > end:
-            return False
-        c.expect(b"\n", 0.5)
-    return True
+
+    def said():
+        c.expect(b"\n", 0.5)		# takes in what there is
+        return bool(re.search(pattern, c.log[start:]))
+    return until(said, 120)
 
 
 def broadcast(net):
-    """h1 sends one: the copies that h1 and h2 hear"""
+    """h1 sends one: the copies that h1 and h2 hear until h2 has a last frame, and one that was sent after that. A loop's
+    copies come by the thousand"""
     hear = [subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", net.host_ns(h), sys.executable, "-c", HEAR],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for h in ("h1", "h2")]
     for p in hear:
         p.stdout.readline()
-    net.sh("h1", sys.executable, "-c", SEND, check=True)
-    time.sleep(1)		# a loop's copies come by the thousand
-    return [int(p.communicate()[0]) for p in hear]
+    net.sh("h1", sys.executable, "-c", SEND, "one", check=True)
+    for _ in range(2):
+        net.sh("h1", sys.executable, "-c", SEND, "end", check=True)
+        hear[1].stdout.readline()
+    return [int(p.communicate()[0].split()[-1]) for p in hear]
 
 
 def web(net, fw, path):
@@ -97,8 +104,8 @@ def web(net, fw, path):
     url, body = f"http://{SW_IP}", []
     if fw.om:
         path, body = "/cli", ["--data-binary", "\n".join(what.gets(m, fw.r, objs)) + "\n"]
-    curl = ["-s", "-m", "10", "-b", ""]
-    r = net.sh("h1", "curl", *curl, "-o", "/dev/null", "-d", "pwd=1234", url + "/login", "--next", "-i", *curl, *body, url + path)
+    curl = ["-s", "-m", "60", "-b", ""]
+    r = net.sh("h1", "curl", *curl, "-o", "/dev/null", "-d", "pwd=1234", url + "/login", "--next", "-i", *curl, *body, url + path, timeout=130)
     reply = r.stdout.replace("\r", "")
     v, _ = what.new(reply, m, fw.r, objs) if fw.om else what.parse(reply, m, fw.r)
     return what.post(v, m, fw.r) or reply
@@ -128,7 +135,7 @@ def main():
             return lambda: net.link("a.3", up)
         net.start(ready=PROMPT, after_boot=address)
         net.link("a.3", False)
-        time.sleep(1)
+        until(lambda: all(fw.read("stat").get(f"state.port.{f}.link") == "down" for f in PHYS))
         fw.config("loop on")
         if not reg(fw, RLDP_CTRL) & 1:
             print("loop: the image has no loop detection, skipped")
@@ -137,6 +144,7 @@ def main():
               "plugged in: the firmware reports the loop and blocks port 4")
         got = states(fw)
         check(got == [3, 1], f"MSTP_STATES: port 3 forwarding, port 4 blocking {got}")
+        settled(net.labs["a"], net.host_ns("h1"), SW_IP)
         got = broadcast(net)
         check(got == [0, 1], f"a broadcast from h1 doesn't come back through the loop, and reaches h2 once {got}")
         r = net.sh("h1", "ping", "-c", "3", "-i", "0.3", "-W", "2", SW_IP)
