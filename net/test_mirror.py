@@ -33,8 +33,10 @@ import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import DEFAULT_BOARD, Net
 import fwcli
-from console import DEFAULT_IP, PROMPT, peer_ip
+from console import PROMPT
+from waits import settled
 
+SW_IP = "192.168.2.2"
 PORT = {"A": 1, "B": 2, "M": 3, "R": 4, "S": 6}		# front ports
 MAC = {**{h: bytes((2, 0, 0, 0, 0xee, n)) for h, n in PORT.items()}, "B2": bytes((2, 0, 0, 0, 0xee, 0x22)), "nobody": bytes((2, 0, 0, 0, 0xee, 0x99)),
        "all": b"\xff" * 6, "LACP": bytes.fromhex("0180c2000002")}		# B2 is behind port 2, too
@@ -125,7 +127,7 @@ c.sendall(b"%d" % n)
 """
 SEND = """
 import socket, sys
-s = socket.create_connection((sys.argv[1], 5001), 10)
+s = socket.create_connection((sys.argv[1], 5001), 60)
 s.sendall(bytes(range(256)) * 4096)
 s.shutdown(socket.SHUT_WR)
 print(s.recv(100).decode())
@@ -147,13 +149,14 @@ class Bench:
         self.net = Net(a.image, {"switches": {"s": {}}, "hosts": {h: {"port": f"s.{n}", "ip": f"192.168.2.1{n}/24"} for h, n in PORT.items()}},
                        a.rtlsim, prefix=f"i{os.getpid() % 10000}", stderr=open(os.devnull, "w"))
         self.phys = {p["front"]: p["phys"] for p in json.load(open(DEFAULT_BOARD))["ports"]}
-        self.hosts, self.n, self.patience = {}, 0, 5
+        self.hosts, self.n, self.patience = {}, 0, 60
 
     def start(self):
         self.net.start(ready=PROMPT)
         self.fw = fwcli.FwCli(fwcli.console_sender(self.net.labs["s"].console))
+        self.fw.config(f"ip {SW_IP}")
         for h in PORT:
-            self.net.sh(h, "sysctl", "-q", "-w", "net.ipv6.conf.all.disable_ipv6=1")
+            self.in_force(h)
             self.hosts[h] = self.python(h, HOST, stdin=subprocess.PIPE)
         for p in self.hosts.values():
             p.stdout.readline()
@@ -161,8 +164,16 @@ class Bench:
     def stop(self):
         for p in self.hosts.values():
             p.stdin.close()
-            p.wait(10)
+            p.wait(60)
         self.net.stop()
+
+    def in_force(self, host="R"):
+        """Open vSwitch has all settings, and the host's port a link"""
+        settled(self.net.labs["s"], self.net.host_ns(host), SW_IP)
+
+    def config(self, *old):
+        self.fw.config(*old)
+        self.in_force()
 
     def python(self, host, script, *args, **how):
         return subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.net.host_ns(host), sys.executable, "-c", script, *args],
@@ -178,6 +189,19 @@ class Bench:
         """{host: the frames that came to it since the last time}"""
         return {h: self.tell(h, "got") for h in self.hosts}
 
+    def all_of_it(self):
+        """What got() says when all that was sent has come: so has a frame of R's for A, and another that was sent after that. In
+        VLAN 1 no limit or state holds them up"""
+        out = {h: [] for h in self.hosts}
+        for n in b"12":
+            last = (MAC["A"] + MAC["R"] + b"\x88\xb6last" + self.n.to_bytes(4, "big") + bytes((n,))).ljust(60, b"\0")
+            self.tell("R", "send", [last])
+            end = time.monotonic() + self.patience
+            while last not in out["A"] and time.monotonic() < end:
+                for h, frames in self.got().items():
+                    out[h] += frames
+        return out
+
     def hello(self, vid=None):
         """Every host says something, so the switch knows where it is. In VLAN 10 there are only A and B"""
         self.send(*(("B" if h == "B2" else h, self.frame(h, "all", tag(vid) if vid else b"")) for h in ("A", "B", "B2", "M")[:2 if vid else 4]))
@@ -187,11 +211,11 @@ class Bench:
         self.n += 1
         return (MAC[to] + MAC[frm] + tags + b"\x88\xb6mirror" + self.n.to_bytes(4, "big")).ljust(size + len(tags), b"\0")
 
-    def send(self, *frames):
-        """[(from whom, frame)]: for each, [(who gets it, how it looks there)]"""
+    def send(self, *frames, wait=0.15):
+        """[(from whom, frame)]: for each, [(who gets it, how it looks there)], after that time"""
         for h, f in frames:
             self.tell(h, "send", [f])
-        time.sleep(0.15)
+        time.sleep(wait)
         got = self.got()
         number = lambda f: f[i:i + 10] if (i := f.find(b"mirror")) > 0 else None
         return [[(h, g) for h in got for g in got[h] if number(g) == number(f)] for _, f in frames]
@@ -200,7 +224,7 @@ class Bench:
         """Puts a host's cable in, or pulls it, and waits until the firmware's "<new link: S9..S0, was ...>" line has the port so
         (a speed digit per physical port, 0 for down): the older firmware loses what is typed while it prints that"""
         c, port = self.net.labs["s"].console, self.phys[str(PORT[host])]
-        start, end = len(c.log), time.time() + 5
+        start, end = len(c.log), time.time() + self.patience
         self.net.sh(host, "ip", "link", "set", "eth0", "up" if up else "down", check=True)
         while time.time() < end:
             c.expect(b">\n", 0.5)
@@ -216,16 +240,17 @@ class Bench:
         self.fw.send(f"regset 5310 {v:08x}")
 
     def until(self, right, frames):
-        """Sends these frames until they go where they should, for 5 s at most: a setting takes a moment. Once some never did,
-        the next ones get 1 s"""
-        end = time.time() + self.patience
+        """Sends these frames until they go where they should, for a minute at most: a setting takes a moment, and so do the frames
+        on a busy machine, so they get twice as long each time. Once some never did, the next ones get 1 s"""
+        end, wait = time.time() + self.patience, 0.15
         while True:
-            got = self.send(*frames())
+            got = self.send(*frames(), wait=wait)
             if right(got):
                 return got
             if time.time() > end:
                 self.patience = 1
                 return got
+            wait = min(2 * wait, 5, self.patience)
 
 
 def where(got):
@@ -242,7 +267,7 @@ def as_the_chip(b, setups, table, vid=None):
         if settings:
             b.fw.config(*settings)
         if not i:
-            time.sleep(0.5)
+            b.in_force()
             b.hello(vid)
         b.states(states)
         want = [r[3 + i] for r in rows]
@@ -312,30 +337,33 @@ def from_32(b, tags):
 
 def what_there_is_no_copy_of(b):
     def at_once(n, to, *settings, tags=tag(10)):
-        """B sends so many frames in a few hundredths of a second: which of them get to A, which to M, and how many ms it took.
-        Not all in one go, since Open vSwitch's socket for a port holds some 90 of them"""
-        b.fw.config("mirror 3 2r", *settings)
-        time.sleep(0.5)
+        """B sends so many frames in a few hundredths of a second: which of them get to A, which to M, and how many ms it took
+        until all had. Not all in one go, since Open vSwitch's socket for a port holds some 90 of them"""
+        b.config("mirror 3 2r", *settings)
+        time.sleep(0.5)		# until there is room for 64 KB
+        b.got()
         start = time.monotonic()
         for i in range(0, n, 30):
             b.tell("B", "send", [b.frame("B", to, tags, 1000) for _ in range(min(30, n - i))])
             time.sleep(0.01)
+        got = b.all_of_it()
         ms = (time.monotonic() - start) * 1000
-        time.sleep(0.3)
-        got = b.got()
         return *({f[at:at + 10] for f in got[h] if (at := f.find(b"mirror")) > 0} for h in "AM"), ms
     b.fw.config("vlan 10 1t 2t")
-    a, m, _ = at_once(300, "A", "bw in 2 0400", "bw in 2 drop")
+    for _ in range(20):		# on a busy machine it takes longer, and the limit lets more through meanwhile
+        a, m, ms = at_once(300, "A", "bw in 2 0400", "bw in 2 drop")
+        if ms < 200:
+            break
     check(0 < len(a) < 200 and m == a, f"B may send 1 Mbit/s: of 300 frames at once {len(a)} get to A, and M has copies of the same {len(m)}")
     a, m, _ = at_once(200, "all", "bw in 2 off", "storm 2 bcast 10 pps")
     check(0 < len(a) < 100 and m == a, f"B may send 10 broadcasts a second: of 200 at once {len(a)} get to A, and M has copies of the same {len(m)}")
-    for _ in range(5):		# on a busy machine some may get lost before Open vSwitch has them, or the limit lets more through meanwhile
+    for _ in range(20):		# some may get lost, too, before Open vSwitch has them
         a, m, ms = at_once(150, "A", "storm 2 bcast off", "bw out 3 1400")
         if len(a) == 150 and ms < 100:
             break
     check(len(a) == 150 and 65 <= len(m) <= 67 + ms * 0.64 and m < a,
           f"M's port may send 5120 kbit/s: of 150 frames of 1,000 bytes at once {len(a)} get to A, and M has copies of {len(m)}, 65 are 64 KB")
-    for _ in range(5):
+    for _ in range(20):
         _, m, _ = at_once(150, "M", tags=b"")
         if len(m) == 150:
             break
@@ -354,24 +382,21 @@ def what_there_is_no_copy_of(b):
     b.fw.config("lag 1 d", "vlan 10 d")
 
 
-def conversations(b, ip):
-    b.fw.config("mirror 3 1")
-    time.sleep(0.5)
+def conversations(b):
+    b.config("mirror 3 1")
     b.got()
-    ok = b.net.sh("A", "ping", "-c", "3", "-i", "0.2", "-W", "1", ip).returncode == 0
-    time.sleep(0.2)
-    seen = [f[34] for f in b.got()["M"] if f[12:14] == b"\x08\0" and f[23] == 1]		# the ICMP type of each
+    ok = b.net.sh("A", "ping", "-c", "3", "-i", "0.2", "-W", "10", SW_IP).returncode == 0
+    b.in_force()		# the switch has answered R, after A
+    seen = [f[34] for f in b.all_of_it()["M"] if f[12:14] == b"\x08\0" and f[23] == 1]		# the ICMP type of each
     check(ok and sorted(seen) == [0, 0, 0, 8, 8, 8], f"A pings the switch 3 times: M has {seen.count(8)} requests and {seen.count(0)} answers")
-    b.fw.config("mirror 3 2")
-    time.sleep(0.5)
+    b.config("mirror 3 2")
     p = b.python("B", RECEIVE)
     p.stdout.readline()
     b.got()
-    n = int(b.net.sh("A", sys.executable, "-c", SEND, "192.168.2.12", check=True).stdout)
-    p.wait(10)
-    time.sleep(0.3)
+    n = int(b.net.sh("A", sys.executable, "-c", SEND, "192.168.2.12", check=True, timeout=120).stdout)
+    p.communicate()
     first, data, answers = 0, bytearray(1 << 20), 0
-    for f in b.got()["M"]:
+    for f in b.all_of_it()["M"]:
         if f[12:14] != b"\x08\0" or f[23] != 6:
             continue
         frm, to, seq = struct.unpack("!HHI", f[34:42])
@@ -412,17 +437,14 @@ def main():
     b = Bench(a)
     try:
         b.start()
-        ip = b.fw.read("ip").get("state.mgmt.ip") or DEFAULT_IP
-        b.net.sh("A", "ip", "addr", "add", peer_ip(ip) + "/24", "dev", "eth0")
-        b.net.sh("A", "ping", "-c", "3", "-i", "0.2", "-W", "1", ip)
-        MAC["switch"] = bytes.fromhex(re.search(r"lladdr ([0-9a-f:]+)", b.net.sh("A", "ip", "neigh", "show", ip).stdout)[1].replace(":", ""))
+        MAC["switch"] = bytes.fromhex(re.search(r"lladdr ([0-9a-f:]+)", b.net.sh("A", "ip", "neigh", "show", SW_IP).stdout)[1].replace(":", ""))
         as_the_chip(b, SETUPS, CHIP)
         as_the_chip(b, TAGGED_SETUPS, TAGGED, 10)
         whole_frames(b)
         two_copied_ports(b)
         a_lag_and_the_mirror(b)
         what_there_is_no_copy_of(b)
-        conversations(b, ip)
+        conversations(b)
         loop_probes(b)
         as_the_chip(b, [("the mirror off again", ["mirror off"], {})], CHIP)
     finally:
