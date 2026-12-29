@@ -100,8 +100,8 @@ def main():
         got = becomes(known, {"h1": 1, "h2": 3})
         check(got == {"h1": 1, "h2": 3}, f"the switch has it on port 3 {got}")
 
-        macs["one"], got = ONE, []
-        for _ in range(3):		# most often it is there before the news of its link, and now and then after
+        macs["one"], right = ONE, 0
+        for _ in range(8):		# most often it is there before the news of its link, and now and then after
             eth0("h3", "down")
             link(3, False)
             in_force()
@@ -111,8 +111,8 @@ def main():
             p.communicate()
             link(3, True)
             in_force()
-            got.append(known())
-        check(got == [{"h1": 1, "one": 3}] * 3, f"something else in port 3, and its one frame, three times: the switch has it there {got}")
+            right += known() == {"h1": 1, "one": 3}
+        check(right == 8, f"something else in port 3, and its one frame, 8 times: the switch has it there {right} times")
 
     finally:
         net.stop()
