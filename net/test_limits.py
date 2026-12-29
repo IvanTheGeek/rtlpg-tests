@@ -76,26 +76,27 @@ while (now := time.time()) < start + 1.6:
         got[k] = got.get(k, 0) + 1
 print(json.dumps(got))
 """ % SIZE
-# 80 frames of 1,500 bytes, as fast as they go, about what Open vSwitch's socket for a port can hold; and at another host how
-# many came in, and in how many ms
+# 80 frames of 1,500 bytes, as fast as they go, about what Open vSwitch's socket for a port can hold, and the time before the
+# first; and at another host how many came in, and the time after the last
 AT_ONCE = """
 import socket, sys, time
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b7))
 s.bind(("eth0", 0x88b7))
 if sys.argv[1] == "send":
+    print(time.monotonic(), flush=True)
     for _ in range(80):
         s.send(b"\\xff" * 6 + bytes((2, 0xee, 0, 8, 0, 1)) + b"\\x88\\xb7" + bytes(1486))
     sys.exit()
 s.settimeout(10)
 print("ready", flush=True)
-times = []
+n = last = 0
 try:
     while True:
         s.recv(64)
-        times.append(time.monotonic())
+        n, last = n + 1, time.monotonic()
         s.settimeout(0.3)
 except TimeoutError:
-    print(len(times), (times[-1] - times[0]) * 1000 if times else 0)
+    print(n, last)
 """
 # 5 s of TCP: how much got through in the last 4
 RECEIVE = """
@@ -158,15 +159,18 @@ def main():
         return 0.85 * want <= n <= 1.15 * want
 
     def at_once(no_loss=False):
-        """How many of h2's 80 frames at once get to h4, and in how many ms. Tried again when that takes long, for the limit lets
-        more in meanwhile, or when some get lost that shouldn't: on a busy machine Open vSwitch may not take them in time"""
+        """How many of h2's 80 frames at once get to h4, and in how many ms, from before the first is sent until the last is read:
+        the limit lets more in meanwhile, so it is no less than that took, however busy the machine is. Tried again when it is
+        long, or when some get lost that shouldn't, since Open vSwitch may not take them in time then"""
         for _ in range(8):
             p = start("h4", AT_ONCE, "receive")
             p.stdout.readline()
-            start("h2", AT_ONCE, "send").wait(10)
-            n, ms = map(float, p.communicate()[0].split())
-            if n == 80 if no_loss else ms < 5:
+            first = float(start("h2", AT_ONCE, "send").communicate()[0])
+            n, last = map(float, p.communicate()[0].split())
+            ms = (last - first) * 1000
+            if n == 80 if no_loss else n >= 43 and ms < 5:
                 break
+            time.sleep(0.5)		# until there is room for 64 KB again
         return int(n), ms
 
     try:
