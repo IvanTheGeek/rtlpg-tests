@@ -48,7 +48,7 @@ rtlsim, and all of them run in parallel. The full set takes about 30 s on the
 | lldp | LLDP on with a 23-character hostname, named VLANs 10 and 20 and a 31-character port name; 70 s; the frames compared TLV by TLV (`<n> lldp frames`), their counts, `vlan show`, /vlanlist.json and /lldp.json |
 | loop | loop detection, with a cable between front 5 and 6 (3 and 4 on a smaller board): the loop is found, a port blocked, then released when unplugged |
 | igmp | snooping: a query, a report (the group's L3 multicast entry), a leave |
-| config | a setting from the web, the config saved as the UI saves it (POST /config) and read back, then a power cut: the boot applies it |
+| config | a setting from the web, the config saved as the UI saves it (POST /config) and read back, then a power cut: the boot applies it. Its `stp on` holds the page's own port for 3 s, so that answer has 10 s |
 | upload | a firmware upload (the reference's application image): checked, reset, installed by the loader, booted |
 | sfp | an SFP+ module into cage 1 and out again |
 | flaps | links up and down at several speeds, then a fast flap |
