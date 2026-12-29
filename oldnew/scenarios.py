@@ -262,7 +262,9 @@ def config(r):
     r.login()
     r.post_cmd("hostname changed")
     r.get("/cmd_log")
-    r.post_config(config_text(r))
+    # its `stp on` holds the page's own port for 3 s: the answer comes when
+    # the switch sends it once more after that
+    r.post_config(config_text(r), slot=10000)
     r.get("/config")
     r.get("/cmd_log_clear")
     r.powercut()
