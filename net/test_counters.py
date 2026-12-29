@@ -15,24 +15,27 @@ its bytes (/counters.json, or state.port.N.mib) by 4 more a frame, the FCS:
 - h1 sends 200 broadcasts, which go to h2 and h3.
 
 A fourth host reads the web page, so that this isn't among what is counted.
+The two sides can't be read at the same moment, and rtlsim asks Open vSwitch
+for its counts four times a second. So they are read until they have grown by
+the same: where one is wrong they never have.
 Skipped without sudo.
 """
-import argparse, json, os, subprocess, sys, time
+import argparse, json, os, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
-import fwcli
+import fwcli, waits
 from console import PROMPT
 
 failures = 0
 SW_IP, HOSTS = "192.168.2.2", {"h1": "1", "h2": "2", "h3": "3"}		# and their front ports
 SEND = r"""
-import socket
+import socket, sys
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
 s.bind(("eth0", 0))
-for i in range(200):
-    s.send(b"\xff" * 6 + b"\x02\0\0\0\x0b\x01" + b"\x88\xb6" + bytes(300))
+for i in range(int(sys.argv[1])):
+    s.send(b"\xff" * 6 + b"\x02\0\0\0\x0b\x01" + b"\x88\xb6" + bytes(int(sys.argv[2])))
 """
 
 
@@ -45,6 +48,7 @@ def check(cond, msg):
 class Counts:
     def __init__(self, net, fw):
         self.net, self.fw = net, fw
+        self.then = self.begin()
 
     def switch(self):
         """{(port, what)}: frames in and out, bytes in and out, as the firmware shows them"""
@@ -55,11 +59,14 @@ class Counts:
                 m = self.fw.get(f"state.port.{p}.mib.0 state.port.{p}.mib.1")
                 octets = [int(m[f"state.port.{p}.mib.{i}"]) for i in (0, 1)]
             else:
-                url, curl = f"http://{SW_IP}", ["-s", "-m", "10", "-b", ""]
-                r = self.net.sh("web", "curl", *curl, "-o", "/dev/null", "-d", "pwd=1234", url + "/login", "--next", *curl, url + f"/counters.json?port={p}")
-                octets = [int(x, 16) for x in json.loads(r.stdout)[:2]]
+                octets = [int(x, 16) for x in json.loads(waits.until(lambda: self.page(f"/counters.json?port={p}")))[:2]]
             c[p, "bytes in"], c[p, "bytes out"] = octets
         return c
+
+    def page(self, path):
+        """What the web UI says there. Nothing, now and then, on a busy machine"""
+        url, curl = f"http://{SW_IP}", ["-s", "-m", "60", "-b", ""]
+        return self.net.sh("web", "curl", *curl, "-o", "/dev/null", "-d", "pwd=1234", url + "/login", "--next", *curl, url + path, timeout=130).stdout
 
     def hosts(self):
         """The same, as the hosts have it"""
@@ -70,19 +77,39 @@ class Counts:
             c[p, "in"], c[p, "out"], c[p, "bytes in"], c[p, "bytes out"] = out, in_, bytes_out + 4 * out, bytes_in + 4 * in_
         return c
 
-    def grown(self, act):
-        """What act() has added on both sides, once nothing passes any more: {(port, what): (switch, host)}"""
-        def quiet():
-            last, end = None, time.time() + 10
-            while True:
-                time.sleep(0.6)			# rtlsim asks Open vSwitch four times a second
-                now = self.switch(), self.hosts()
-                if now == last or time.time() > end:
-                    return now
-                last = now
-        (s0, h0), _ = quiet(), act()
-        s1, h1 = quiet()
-        return {k: (s1[k] - s0[k], h1[k] - h0[k]) for k in s0}
+    def both(self):
+        return self.switch(), self.hosts()
+
+    def begin(self):
+        """The counts on both sides when the switch has all that passed before: once it has a frame that is longer than all of
+        that. Another may pass between the two readings, the firmware's own for one, but not twice in a row"""
+        last = None
+        for _ in range(20):
+            before = self.switch()
+            self.net.sh("h1", sys.executable, "-c", SEND, "1", "1400", check=True)
+
+            def counted():
+                now = self.switch()
+                return all(now[k] - before[k] >= 1400 for k in (("1", "bytes in"), ("2", "bytes out"), ("3", "bytes out")))
+            waits.until(counted)
+            now = self.both()
+            apart = {k: n - now[1][k] for k, n in now[0].items()}
+            if apart == last or waits.given_up:
+                break
+            last = apart
+        return now
+
+    def grown(self, act, atleast):
+        """What act() has added on both sides, once it is the same, and so many frames: {(port, what): (switch, host)}"""
+        act()
+
+        def right():
+            self.now = self.both()
+            self.got = {k: tuple(now[k] - then[k] for now, then in zip(self.now, self.then)) for k in self.now[0]}
+            return all(s == h for s, h in self.got.values()) and all(self.got[k][0] >= n for k, n in atleast.items())
+        waits.until(right)
+        self.then = self.now
+        return self.got
 
 
 def main():
@@ -103,15 +130,16 @@ def main():
             fw = fwcli.FwCli(fwcli.console_sender(net.labs["a"].console))
             fw.config(f"ip {SW_IP}")
         net.start(ready=PROMPT, after_boot=address)
-        time.sleep(1)
-        counts = Counts(net, fw)
+        for h in (*HOSTS, "web"):
+            waits.settled(net.labs["a"], net.host_ns(h), SW_IP)
         ping = lambda ip, n, size: net.sh("h1", "ping", "-q", "-c", str(n), "-i", "0.002", "-s", str(size), ip)
         for ip in ("192.168.2.12", SW_IP):		# they know each other
             ping(ip, 3, 56)
+        counts = Counts(net, fw)
 
         def same(what, act, atleast):
             """The switch and the hosts have counted the same, and at least so many frames on these ports"""
-            got = counts.grown(act)
+            got = counts.grown(act, atleast)
             wrong = {k: v for k, v in got.items() if v[0] != v[1]}
             few = {k: got[k][0] for k, n in atleast.items() if got[k][0] < n}
             said = ", ".join(f"port {p} {way} {got[p, way][0]}" for p, way in (("1", "in"), ("1", "out"), ("2", "in"), ("2", "out"), ("3", "out")))
@@ -122,7 +150,7 @@ def main():
         check(got["3", "out"][0] < 100 and got["1", "bytes in"][0] >= 300 * 1046 + 100 * 56,
               f"h3's port has no part in it, and port 1's bytes are {got['1', 'bytes in'][0]}")
         same("100 pings from h1 to the switch", lambda: ping(SW_IP, 100, 56), {("1", "in"): 100, ("1", "out"): 100})
-        same("200 broadcasts from h1", lambda: net.sh("h1", sys.executable, "-c", SEND, check=True), {("1", "in"): 200, ("2", "out"): 200, ("3", "out"): 200})
+        same("200 broadcasts from h1", lambda: net.sh("h1", sys.executable, "-c", SEND, "200", "300", check=True), {("1", "in"): 200, ("2", "out"): 200, ("3", "out"): 200})
     finally:
         net.stop()
     print("test_counters: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
