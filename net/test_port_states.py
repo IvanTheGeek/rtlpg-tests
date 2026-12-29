@@ -20,39 +20,47 @@ An RTL8372 gave the first two answers when it was asked in the same way, and it
 lost what was for a host whose broadcasts a loop had brought to a learning port.
 
 Then the firmware's spanning tree opens the port: it blocks for 4 seconds and
-learns for 4, the shortest there is. Who sent something in the first isn't
-known, and what is for him goes to all; who did in the second is, and what is
-for him goes to host 2 alone from the first frame on.
+learns for 4, the shortest there is, or longer if the machine is too busy for
+that. Who sent something in the first isn't known, and what is for him goes to
+all; who did in the second is, and what is for him goes to host 2 alone from
+the first frame on.
+
+That nobody gets a frame is certain once later ones have come, and so is that
+the switch doesn't know a sender, once it knows a later one.
 Needs sudo; skipped without it.
 """
-import argparse, itertools, os, re, subprocess, sys, threading, time
+import argparse, itertools, os, re, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Lab
 from console import PROMPT
-import fwcli
+import fwcli, waits
+from waits import settled, until
 
 failures = 0
-HOSTS = {"1": "192.168.2.11/24", "2": "192.168.2.12/24", "3": "192.168.2.13/24"}
+SW_IP, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24", "3": "192.168.2.13/24"}
 SHIFT = 2 * 5			# front port 2's two bits in MSTP_STATES: physical 5 on the SWTG024AS
 STATES = "disabled", "blocking", "learning", "forwarding"
-BLOCKING, LEARNING, FORWARDING = 1, 2, 3
+DISABLED, BLOCKING, LEARNING, FORWARDING = range(4)
 ALL = "ff" * 6
-# in a host's namespace: a line in is a frame to send, a line out the number of one that came
+# in a host's namespace: a line in is a frame to send, or an empty one; the lines out are the numbers of those that came by then,
+# and an empty one
 WIRE = """
-import socket, sys, threading
+import socket, sys
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x88b5))
 s.bind(("eth0", 0x88b5))
-def hear():
-    while True:
-        f, a = s.recvfrom(2048)
-        if a[2] != socket.PACKET_OUTGOING:
-            print(f[14:18].hex(), flush=True)
-threading.Thread(target=hear, daemon=True).start()
 print("ready", flush=True)
 for line in sys.stdin:
-    s.send(bytes.fromhex(line))
+    if line != "\\n":
+        s.send(bytes.fromhex(line))
+    try:
+        while True:
+            f, a = s.recvfrom(2048, socket.MSG_DONTWAIT)
+            if a[2] != socket.PACKET_OUTGOING:
+                print(f[14:18].hex())
+    except BlockingIOError:
+        print(flush=True)
 """
 
 
@@ -62,13 +70,6 @@ def check(cond, msg):
     failures += not cond
 
 
-def until(cond, timeout):
-    end = time.time() + timeout
-    while not (ok := cond()) and time.time() < end:
-        time.sleep(0.05)
-    return ok
-
-
 class Host:
     numbers = itertools.count(1)
 
@@ -76,18 +77,19 @@ class Host:
         self.p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", lab.host_ns(front), sys.executable, "-c", WIRE],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.p.stdout.readline()
-        self.heard = []
-        threading.Thread(target=self.hear, daemon=True).start()
+        self.numbers_heard = []
 
-    def hear(self):
-        for line in self.p.stdout:
-            self.heard.append(line.strip())
+    def heard(self, frame=""):
+        """The numbers of all frames that have come so far. It sends that one before, if there is any"""
+        print(frame, file=self.p.stdin, flush=True)
+        while (line := self.p.stdout.readline()) > "\n":
+            self.numbers_heard.append(line.strip())
+        return self.numbers_heard
 
     def send(self, mac, to=ALL):
         """A frame from that address. Returns its number."""
         n = f"{next(self.numbers):08x}"
-        self.p.stdin.write((to + mac + "88b5" + n).ljust(120, "0") + "\n")
-        self.p.stdin.flush()
+        self.heard((to + mac + "88b5" + n).ljust(120, "0"))
         return n
 
 
@@ -117,17 +119,28 @@ def main():
         fw.cmd(f"regset 5310 {register() & ~(3 << SHIFT) | s << SHIFT:08x}")
         return comes(s)
 
-    def comes(s, timeout=1):
-        """Whether the port gets into that state. OVS has the flows for it a little later"""
-        until(lambda: state() == s, timeout)
-        time.sleep(0.5)
+    def in_force():
+        """Open vSwitch has all the rules. Host 3 asks, whose port is always open"""
+        settled(lab, lab.host_ns("3"), SW_IP)
+
+    def comes(s):
+        """Whether the port gets into that state, not past it, and Open vSwitch does what it means"""
+        until(lambda: state() >= s, 180)
+        in_force()
         return state() == s
 
-    def who_gets(n, want=()):
+    def through():
+        """All that was sent before is where it goes, and the switch knows who sent it: so it is with a frame from an address of its
+        own, and then with another"""
+        for _ in range(2):
+            mac = next(macs)
+            n = hosts["1"].send(mac)
+            until(lambda: n in hosts["3"].heard() and port_of(mac) == "1")
+
+    def who_gets(n):
         """The hosts that get this frame: each as often as it does"""
-        until(lambda: all(n in hosts[h].heard for h in want), 5)
-        time.sleep(0.5)
-        return [h for h in HOSTS for x in hosts[h].heard if x == n]
+        through()
+        return [h for h in HOSTS for x in hosts[h].heard() if x == n]
 
     def port_of(mac):
         """Where the firmware's l2 has it, or None"""
@@ -136,15 +149,35 @@ def main():
         return m and m[1]
 
     def known(mac, port="2"):
-        return until(lambda: port_of(mac) == port, 3)
+        """The switch knows it on this port, and Open vSwitch has the rule for it"""
+        ok = until(lambda: port_of(mac) == port)
+        in_force()
+        return ok
+
+    def opens(delay):
+        """Spanning tree opens port 2, with so many seconds in each state on the way, and host 2 sends something in each: {state:
+        from which address}. None if the port wasn't in it any more when the frame was through"""
+        fw.config("stp off")
+        set_state(DISABLED)
+        fw.config("stp maxage 6", f"stp fwd {delay}", "stp port 2 edge off", "stp on")
+        senders = {}
+        for s in BLOCKING, LEARNING:
+            in_time = comes(s)
+            hosts["2"].send(senders.setdefault(STATES[s], next(macs)))
+            through()
+            if not in_time or state() != s:
+                return None
+        return senders if comes(FORWARDING) else None
 
     try:
         lab.start(attach=False)
-        check(lab.console.expect(PROMPT, 30), "boots to the prompt")
+        check(lab.console.expect(PROMPT, 60), "boots to the prompt")
         fw = fwcli.FwCli(fwcli.console_sender(lab.console))
+        fw.config(f"ip {SW_IP}")
         lab.attach()
-        hosts.update((f, Host(lab, f)) for f in HOSTS)
-        time.sleep(1)
+        for f in HOSTS:		# from now on it has a link
+            settled(lab, lab.host_ns(f), SW_IP)
+            hosts[f] = Host(lab, f)
 
         learned = next(macs)
         for s, name in enumerate(STATES):
@@ -152,12 +185,12 @@ def main():
                 check(False, f"{name}: port 2 is in that state")
                 continue
             if s == FORWARDING:
-                got = who_gets(hosts["1"].send(next(macs), learned), "2")
+                got = who_gets(hosts["1"].send(next(macs), learned))
                 check(got == ["2"], f"{name}: what is for the one that was learned before goes to host 2 alone, though he has sent nothing since {got}")
-            mac, opens = next(macs), s == FORWARDING
-            got = who_gets(hosts["2"].send(mac), "13" if opens else ""), who_gets(hosts["1"].send(next(macs)), "23" if opens else "3")
-            check(got == ((["1", "3"], ["2", "3"]) if opens else ([], ["3"])),
-                  f"{name}: a broadcast of host 2's goes to {'hosts 1 and 3' if opens else 'nobody'}, and one of host 1's to {'hosts 2 and 3' if opens else 'host 3 alone'} {got}")
+            mac, both = next(macs), s == FORWARDING
+            got = who_gets(hosts["2"].send(mac)), who_gets(hosts["1"].send(next(macs)))
+            check(got == ((["1", "3"], ["2", "3"]) if both else ([], ["3"])),
+                  f"{name}: a broadcast of host 2's goes to {'hosts 1 and 3' if both else 'nobody'}, and one of host 1's to {'hosts 2 and 3' if both else 'host 3 alone'} {got}")
             got = known(mac) if s >= LEARNING else port_of(mac) is not None
             check(got == (s >= LEARNING), f"{name}: the switch {'knows' if s >= LEARNING else 'does not know'} who sent it{', on port 2' if s >= LEARNING else ''}")
             if s == LEARNING:
@@ -168,24 +201,19 @@ def main():
         mac = next(macs)
         set_state(LEARNING)
         hosts["1"].send(mac)
-        at_1 = known(mac, "1"), who_gets(hosts["3"].send(next(macs), mac), "1")
+        at_1 = known(mac, "1"), who_gets(hosts["3"].send(next(macs), mac))
         hosts["2"].send(mac)
         at_2 = known(mac), who_gets(hosts["3"].send(next(macs), mac))
         hosts["1"].send(mac)
-        again = known(mac, "1"), who_gets(hosts["3"].send(next(macs), mac), "1")
+        again = known(mac, "1"), who_gets(hosts["3"].send(next(macs), mac))
         check((at_1, at_2, again) == ((True, ["1"]), (True, []), (True, ["1"])),
               f"host 1's address comes in on the learning port 2: it is known there, and host 3's frame doesn't reach host 1 until that sends again {at_1, at_2, again}")
 
-        set_state(FORWARDING)
-        fw.config("stp maxage 6", "stp fwd 4", "stp port 2 edge off", "stp on")
-        senders = {}
-        for s in BLOCKING, LEARNING, FORWARDING:
-            comes(s, 10)
-            if s != FORWARDING:
-                hosts["2"].send(senders.setdefault(s, next(macs)))
-            got = state()		# he has sent it before the state changed
-            check(got == s, f"spanning tree on: port 2 is {STATES[s]} {STATES[got]}")
-        got = {STATES[s]: (port_of(mac), who_gets(hosts["1"].send(next(macs), mac), "2")) for s, mac in senders.items()}
+        for delay in 4, 8, 15, 30, 30, 30:		# a machine that is too busy lets the time for a state go by
+            if (senders := opens(delay)) or waits.given_up:
+                break
+        check(senders, "spanning tree on: port 2 is blocking, then learning, then forwarding, and host 2 sends something in the first two")
+        got = {s: (port_of(mac), who_gets(hosts["1"].send(next(macs), mac))) for s, mac in (senders or {}).items()}
         check(got == {"blocking": (None, ["2", "3"]), "learning": ("2", ["2"])},
               f"open now, the switch knows who sent something while it was learning, and what is for him goes to host 2 alone; "
               f"what is for the one from before that goes to all {got}")
