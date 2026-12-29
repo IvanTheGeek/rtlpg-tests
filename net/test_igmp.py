@@ -42,24 +42,7 @@ class ConsoleSwitch(Switch):
 	are the same on both firmwares."""
 	def __init__(self, console):
 		super().__init__("rtlsim")
-		self.c = console
-		self.fw = fwcli.FwCli(self.typed)
-
-	def typed(self, line):
-		for _ in range(5):	# and if one is still lost, the echo shows it: retry
-			start = len(self.c.log)
-			for ch in line + "\r":	# typed: a busy firmware drops a burst's characters
-				self.c.p.stdin.write(ch.encode())
-				self.c.p.stdin.flush()
-				time.sleep(0.005)
-			end = time.time() + 10
-			while time.time() < end and self.c.expect(b"> ", max(0.1, end - time.time())):
-				if fwcli.PROMPT.search(self.c.log[start:]):
-					break
-			got = self.c.log[start:].decode(errors="replace")
-			if "\n" + line + "\n" in "\n" + got:
-				return got
-		return got
+		self.fw = fwcli.FwCli(fwcli.console_sender(console))
 
 	def cmd(self, *lines):
 		out = "".join(self.fw.cmd(line) for line in lines)
