@@ -14,15 +14,16 @@ images as RTLPlayground's tools/fwupdate.py does (a multipart POST to
   loader_confirm(), 15 s (LDR_CONFIRM_S) after the boot, which reads the
   loader's boot counter: before RTLPlayground 56db072 it read it into
   flash_buf, where the upload keeps its next page between packets, and the
-  read-back refused the image ("checksum failed");
+  read-back refused the image ("checksum failed"). So the upload stops in the
+  middle of a page until rtlsim's flash trace has that read;
 - a corrupted image is refused, and the switch carries on;
 - if IMAGE can resume an install a reset broke off ("Resuming the update"),
   a power cut in the middle of the copy (rtlsim killed: the flash file is
   written through, so it keeps what was programmed) and a power-on finish
   the install.
-The peer connects at power-on, so the firmware's clock runs with the wall
-clock from its boot (rtlsim --realtime), and the test knows the firmware's
-time. Needs sudo; skipped without it. Real time: ~1.5 min.
+The peer is there before the switch, so the firmware's clock runs with the wall
+clock from its boot on (rtlsim --realtime). Needs sudo; skipped without it.
+Real time: ~1.5 min.
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
@@ -35,7 +36,17 @@ import fwcli
 failures = 0
 IP = "192.168.10.247"	# config.txt's, on every branch
 HOSTNAME = "update-test"
-CONFIRM_S = 15		# LDR_CONFIRM_S
+CONFIRM, PROGRAM = b"addr=03a000", b"cmd=02"	# in --trace-flash's words: a read of LDR_BOOTCNT, a page written
+# In the switch's network: a request from stdin to its web server, as it comes, and the answer's body to stdout
+RELAY = """
+import http.client, socket, sys
+with socket.create_connection((sys.argv[1], 80), 120) as s:
+    while d := sys.stdin.buffer.read1():
+        s.sendall(d)
+    r = http.client.HTTPResponse(s)
+    r.begin()
+    sys.stdout.buffer.write(r.read())
+"""
 
 
 def check(cond, msg):
@@ -53,21 +64,32 @@ class Switch:
     only fills a new flash file; an existing one is powered on as it is."""
 
     def __init__(self, a, d, ns):
-        self.d, self.ns, self.sock = d, ns, os.path.join(d, "nic.sock")
-        self.c = Console(a.rtlsim, a.image, ["--flash", os.path.join(d, "flash.bin"), "--nic", self.sock, "--nic-port", "4"])
-        self.bridge = None
+        self.d, self.ns = d, ns
+        sock, self.trace = os.path.join(d, "nic.sock"), os.path.join(d, "flash.log")
+        self.bridge = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", ns, sys.executable,
+                                        os.path.join(HERE, "tapbridge.py"), sock, "rtap0"], stdout=subprocess.PIPE)
+        self.bridge.stdout.readline()		# it waits for rtlsim now
+        with open(self.trace, "wb") as f:
+            self.c = Console(a.rtlsim, a.image, ["--flash", os.path.join(d, "flash.bin"), "--trace-flash",
+                                                 "--nic", sock, "--nic-port", "4"], stderr=f)
+        self.booted = 0
 
-    def connect(self):
-        self.bridge = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.ns, sys.executable,
-                                        os.path.join(HERE, "tapbridge.py"), self.sock, "rtap0"])
-        self.booted = time.time()
+    def boot(self, timeout=30):
+        """Waits for the prompt. The boot has read the counter once by then; the next time is loader_confirm()'s."""
+        up = self.c.expect(PROMPT, timeout)
+        self.booted = os.path.getsize(self.trace)
+        return up
 
-    def uptime(self):
-        """Seconds of firmware time since its last (re)boot."""
-        return time.time() - self.booted
+    def since_boot(self):
+        """The flash trace from the prompt on."""
+        with open(self.trace, "rb") as f:
+            f.seek(self.booted)
+            return f.read()
 
     def past_confirm(self):
-        time.sleep(max(0, CONFIRM_S + 1 - self.uptime()))
+        end = time.time() + 60
+        while CONFIRM not in self.since_boot() and time.time() < end:
+            time.sleep(0.2)
 
     def curl(self, *args, timeout=120):
         jar = os.path.join(self.d, "cookies")
@@ -77,10 +99,22 @@ class Switch:
     def login(self):
         self.curl("-o", "/dev/null", "-d", "pwd=1234", f"http://{IP}/login")
 
-    def upload(self, path, *opts):
-        r = self.curl(*opts, "-F", f"uploadedfile=@{path};type=application/octet-stream", "-H", "Connection: close",
-                      f"http://{IP}/upload")
-        return r.stdout.strip()
+    def upload(self, path, pause=lambda: None):
+        """Posts the image, with a pause after 10000 bytes of it: 39 pages, and 16 bytes that wait for the rest of theirs."""
+        with open(path, "rb") as f, open(os.path.join(self.d, "cookies")) as jar:
+            img, session = f.read(), re.search(r"\tsession\t(\S+)", jar.read())
+        head = (b'--image\r\nContent-Disposition: form-data; name="uploadedfile"; filename="image.bin"\r\n'
+                b"Content-Type: application/octet-stream\r\n\r\n")
+        tail = b"\r\n--image--\r\n"
+        post = (f"POST /upload HTTP/1.1\r\nHost: {IP}\r\nCookie: session={session and session[1]}\r\n"
+                f"Content-Type: multipart/form-data; boundary=image\r\nContent-Length: {len(head + img + tail)}\r\n"
+                "Connection: close\r\n\r\n").encode()
+        with subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", self.ns, sys.executable, "-c", RELAY, IP],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as p:
+            p.stdin.write(post + head + img[:10000])
+            pause()
+            answer = p.communicate(img[10000:] + tail)[0]
+        return answer.decode(errors="replace").strip()
 
     def save(self, om):
         """A hostname saved as the UI saves the config."""
@@ -94,17 +128,15 @@ class Switch:
         return r.returncode == 0
 
     def wait_boots(self, n, timeout):
-        """Waits for the n-th boot to reach its prompt; notes when it began."""
+        """Waits for the n-th boot to reach its prompt."""
         end = time.time() + timeout
         while time.time() < end and boots(self.c.log.decode(errors="replace")) < n:
             self.c.expect(PROMPT, 1)
-        self.booted = time.time()
-        return self.c.expect(PROMPT, 30)
+        return self.boot()
 
     def close(self):
-        if self.bridge:
-            self.bridge.terminate()
-            self.bridge.wait()
+        self.bridge.terminate()
+        self.bridge.wait()
         self.c.close()
 
 
@@ -134,22 +166,25 @@ def main():
     sw = None
     try:
         sw = Switch(a, d, ns)
-        sw.connect()		# the firmware's clock runs with ours from here
-        up = sw.c.expect(PROMPT, 30)
+        up = sw.boot()
         fw = fwcli.FwCli(fwcli.console_sender(sw.c))
         check(up and fw.read("ip").get("state.mgmt.ip") == IP,
               f"first boot on an empty flash comes up on the default config ({IP})")
 
         sw.login()
         check(sw.save(fw.om), f"a hostname ({HOSTNAME}) saved from the web")
-        t0 = sw.uptime()
-        verdict = sw.upload(a.image, "--limit-rate", "20k")	# ~12 s, across loader_confirm()
-        t1 = sw.uptime()
-        up = sw.wait_boots(3, 120)
+        sw.close()
+        sw = Switch(a, d, ns)		# on again: 8 s from the prompt to loader_confirm()
+        sw.boot()
+        sw.login()
+        verdict = sw.upload(a.image, sw.past_confirm)
+        before, _, after = sw.since_boot().partition(CONFIRM)
+        across = PROGRAM in before and PROGRAM in after
+        up = verdict.startswith("OK") and sw.wait_boots(3, 120)
         log = sw.c.log.decode(errors="replace")
         third = log[log.rfind("Software version:"):]
         why = [w for w, bad in (("3 boots", boots(log) != 3),
-                                ("upload across 15 s", not t0 < CONFIRM_S - 1 < CONFIRM_S + 1 < t1),
+                                ("loader_confirm() during the upload", not across),
                                 ("verified", not re.search(r"found update image!\nChecking integrity\.*Checksum OK", log)),
                                 ("staging cleared", "no update image found" not in third)) if bad]
         if up:
@@ -157,7 +192,7 @@ def main():
             kept = fw.read("hostname").get("sys.hostname")
             if kept != HOSTNAME:
                 why.append(f"config kept (hostname {kept!r})")
-        check(up and not why, f"a good image, uploaded from {t0:.0f} to {t1:.0f} s after the boot "
+        check(up and not why, f"a good image, uploaded across loader_confirm() "
               f"({verdict[:30]!r}), is staged, verified, copied, and the switch comes back with its config"
               + (f"; not: {why}" if why else ""))
 
@@ -165,7 +200,7 @@ def main():
         sw.login()		# the reboots ended the session
         verdict = sw.upload(bad)
         sw.c.expect(b"nothing", 2)
-        check("checksum" in verdict.lower() and boots(sw.c.log.decode(errors="replace")) == 3,
+        check("checksum" in verdict.lower() and boots(sw.c.log.decode(errors="replace")) == boots(log),
               f"a corrupted image is refused ({verdict[:60]!r}) and the switch carries on")
         sw.close()
         sw = None
@@ -175,8 +210,7 @@ def main():
         else:
             os.remove(os.path.join(d, "flash.bin"))
             sw = Switch(a, d, ns)
-            sw.connect()
-            sw.c.expect(PROMPT, 30)
+            sw.boot()
             sw.past_confirm()
             sw.login()
             sw.upload(a.image)
@@ -187,10 +221,9 @@ def main():
             done = sw.c.log.decode(errors="replace").split("Moving firmware to start of flash")[-1]
             sw.close()
             sw = Switch(a, d, ns)
-            up = sw.c.expect(PROMPT, 60)
+            up = sw.boot(60)
             log = sw.c.log.decode(errors="replace")
-            check(cut and "Done." not in done and "Resuming the update" in log and up
-                  and log.rstrip().endswith(">"),
+            check(cut and "Done." not in done and "Resuming the update" in log and up,
                   "a power cut in the middle of the copy: the next power-on resumes it and the switch comes up")
             check(up and fwcli.FwCli(fwcli.console_sender(sw.c)).read("ip").get("state.mgmt.ip") == IP,
                   "and its CLI answers")
