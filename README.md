@@ -26,6 +26,8 @@ CLI the image has: as it is on an old image, as the `set`/`apply` lines on an
 object-model one (it answers `get port.1.pvid`). Reads go the same way:
 `fwcli.read("l2")` is `{path: value}` from either image. The mapping is
 `oldnew/translate.py`, the one the old-vs-new harness compares images by.
+If the firmware refuses a setting or doesn't answer at all, the test ends
+there, with an error that says so.
 
 ## Running
 

@@ -14,6 +14,10 @@ and oldnew can't disagree on what an old command means.
 
 send(line) is the test's own console: the tests drive several kinds
 (console.py's Console, rtlswitch's labs, oldnew's bench).
+
+A test that goes on without a setting it asked for fails later, or not at
+all. So it ends right there if the firmware refuses one (Refused) or doesn't
+answer (NoAnswer).
 """
 import json, os, re, sys
 
@@ -44,12 +48,24 @@ class Refused(Exception):
     pass
 
 
+class NoAnswer(Exception):
+    pass
+
+
 class FwCli:
     def __init__(self, send, board=None, om=None):
-        self.send = send
+        self._send = send
         self.r = Ports(board)
-        self.om = is_om(send(PROBE)) if om is None else om
+        self.om = is_om(self.send(PROBE)) if om is None else om
         self.canon = translate.objects()
+
+    def send(self, line):
+        """What the firmware answers to a line; oldnew's bench gives None if
+        nothing comes."""
+        reply = self._send(line)
+        if reply is None:
+            raise NoAnswer(f"fwcli: {line!r}: no answer")
+        return reply
 
     def lines(self, old):
         """What to type for one old line on this image."""
@@ -70,29 +86,27 @@ class FwCli:
 
     def config(self, *old):
         """Each old line, in this image's CLI; on an object-model image the
-        sets go together, then one apply. Raises Refused on an err."""
-        if not self.om:
-            return [self.send(l) for l in old]
+        sets go together, then one apply. Raises Refused if the image says no."""
         sets, after = [], []
         for l in old:
             for x in self.lines(l):
                 (after if x.startswith("do ") else sets).append(x)
+        if self.om:
+            sets.append("apply")
         out = []
-        for x in sets + ["apply"] + after:
-            reply = self.send(x)
-            out.append(reply)
-            if re.search(r"^err ", reply or "", re.M):
-                raise Refused(f"fwcli: {x!r}: {reply.strip()}")
+        for x in sets + after:
+            out.append(self.send(x))
+            if translate.refused(out[-1]):
+                raise Refused(f"fwcli: {x!r}: {out[-1].strip()}")
         return out
 
     def cmd(self, line):
         """One old line, for a test that mixes settings with commands both
-        firmwares share (regget, regset): a setting the image has on the
-        object model goes as config(), anything else is typed as it is."""
-        if self.om:
-            t = translate.find(line, self.canon)
-            if t and isinstance(t[1], translate.Set):
-                return "".join(self.config(line))
+        firmwares share (regget, regset): a setting goes as config(), anything
+        else is typed as it is."""
+        t = translate.find(line, self.canon)
+        if t and isinstance(t[1], translate.Set):
+            return "".join(self.config(line))
         return self.send(line)
 
     def get(self, path):
@@ -116,13 +130,15 @@ class FwCli:
         return what.post(v, m, self.r)
 
 
-def console_sender(c, timeout=10):
+def console_sender(c, timeout=60):
     """send(line) for a console.py Console (rtlswitch's labs have one): the
     reply up to its prompt, either firmware's. News of a link or of spanning
-    tree may come right behind the prompt; the log has it, the reply doesn't."""
+    tree may come right behind the prompt; the log has it, the reply doesn't.
+    Raises NoAnswer if no prompt comes."""
     def send(line):
         start = len(c.log)
         c.send(line)
-        end = PROMPT.search(c.log, start).end() if c.expect(PROMPT, timeout) else None
-        return c.log[start:end].decode(errors="replace")
+        if not c.expect(PROMPT, timeout):
+            raise NoAnswer(f"fwcli: {line!r}: no prompt came, only {c.log[start:].decode(errors='replace')!r}")
+        return c.log[start:PROMPT.search(c.log, start).end()].decode(errors="replace")
     return send
