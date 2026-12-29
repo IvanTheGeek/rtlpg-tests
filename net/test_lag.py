@@ -14,10 +14,11 @@ firmware's CLI (lib/fwcli.py). With a static LAG on both switches, checks:
   and h3 hears nothing of what h1 sends them; both pulled, a knows none;
 - either cable pulled, h1 still reaches h2, and b's own address.
 Then with LACP on both: both ports get into the LAG; a broadcast, and either
-cable pulled, as before. But then the firmware takes the port out of the LAG,
-and whether the chip forgets the port's addresses isn't known. So h1 asks for
-the address anew, which a host does by itself after some seconds. With the
-static LAG it mustn't need to, so there it can't: h1 has the addresses for good.
+cable pulled, as before. The firmware takes the port out of the LAG then, and
+the chip forgets the port's addresses, so what h1 sends to 40 silent ones all
+gets to h2, and h3 hears what goes to those that a no longer knows.
+h1 has the others' addresses for good: a host that asks for one anew would be
+found again by that alone.
 
 --bond: one switch, its front ports 3 and 4 with LACP, and a Linux host with
 the two in a bond (802.3ad): both ends have both ports in; a broadcast of h1's
@@ -118,11 +119,13 @@ class Bench:
         for sw, h in zip(self.fw, ("h1", "h2")):
             settled(self.net.labs[sw], self.net.host_ns(h), IP[sw])
 
-    def reaches(self, host, anew=False):
+    def reaches(self, host):
         """In the end: it takes a moment to see a cable pulled, and to learn where an address is now"""
-        if anew:
-            self.net.sh("h1", "ip", "neigh", "flush", "dev", "eth0", "nud", "all")
         return until(lambda: self.net.sh("h1", "ping", "-c", "3", "-i", "0.1", "-W", "1", IP[host]).returncode == 0)
+
+    def has(self, host, mac):
+        """h1 has the host's address for good: it won't ask for it anew"""
+        self.net.sh("h1", "ip", "neigh", "replace", IP[host], "lladdr", mac, "dev", "eth0", "nud", "permanent", check=True)
 
     def heard(self, sender, how, hosts, dev="eth0"):
         """The sender sends (SEND's arguments): how many get to each of the hosts. All have, once a last one has, and another
@@ -156,11 +159,17 @@ def between_switches(a):
         return [int(sudo("ip", "netns", "exec", net.labs["a"].ns, "cat", f"/sys/class/net/{net.cables[e]}/statistics/tx_packets").stdout)
                 for e in ("a.3", "a.4")]
 
-    def pulled(kind, ok, anew=False):
+    def pulled(kind, ok):
         for f, other in ("34", "43"):
+            if kind == "LACP":
+                b.heard("h2", ["40"], ["h1"])
+                before = becomes(lambda: known("a"), 40)
             net.link(f"a.{f}", False)
-            check(ok(other) and b.reaches("h2", anew) and b.reaches("b", anew),
-                  f"{kind}: the cable between the ports {f} pulled, h1 still reaches h2 and b")
+            check(ok(other) and b.reaches("h2") and b.reaches("b"), f"{kind}: the cable between the ports {f} pulled, h1 still reaches h2 and b")
+            if kind == "LACP":
+                left, got = known("a"), b.heard("h1", ["40", "to"], ["h2", "h3"])
+                check(before == 40 and 0 < left < 40 and got == [40, 40 - left], f"... and the 40 silent addresses: a knew {before} and knows "
+                      f"{left}, and of h1's frame to each h2 gets {got[0]}, h3 {got[1]}")
             net.link(f"a.{f}", True)
             ok("3", "4")
     try:
@@ -213,8 +222,8 @@ def between_switches(a):
                 cable(f, up)
             if not up:
                 check(got == 40 and not known("a"), f"both cables pulled: a knew {got}, and now none of them")
-        for host, lladdr in ("h2", mac), ("b", boot_mac(net.labs["b"].console)):
-            net.sh("h1", "ip", "neigh", "replace", IP[host], "lladdr", lladdr, "dev", "eth0", "nud", "permanent", check=True)
+        b.has("h2", mac)
+        b.has("b", boot_mac(net.labs["b"].console))
         pulled("static", lambda *ports: True)
 
         for up in (False, True):		# with the cables out: until LACP has both ports, they are two links
@@ -226,7 +235,7 @@ def between_switches(a):
         check(b.ports("3", "4"), "LACP on both: ports 3 and 4 in the LAG on both")
         got = b.broadcasts(1, "h2")
         check(got == 1, f"a broadcast of h1's reaches h2 once ({got})")
-        pulled("LACP", b.ports, anew=True)
+        pulled("LACP", b.ports)
     finally:
         net.stop()
 
@@ -254,9 +263,10 @@ def with_bond(a):
         check(b.ports("3", "4") and linux(2), "LACP with a Linux bond: both ports in, at both ends")
         got = b.broadcasts(1, "p3", "bond0")
         check(got == 1, f"a broadcast of h1's reaches the bond once ({got})")
+        b.has("p3", bond("cat", "/sys/class/net/bond0/address").strip())
         for dev, other in (("eth0", "4"), ("eth1", "3")):
             bond("ip", "link", "set", dev, "down")
-            check(b.ports(other) and linux(1) and b.reaches("p3", anew=True), f"the bond's {dev} down: h1 reaches it over port {other}")
+            check(b.ports(other) and linux(1) and b.reaches("p3"), f"the bond's {dev} down: h1 reaches it over port {other}")
             bond("ip", "link", "set", dev, "up")
             b.ports("3", "4")
         check(linux(2), "both up again: both ports in")
