@@ -13,15 +13,19 @@ firmwares' CLIs. Checks:
 - an untagged VLAN carried tagged on the trunk (vlan 30, PVID 30 on a.1
   and b.2): h1 reaches h3, not h2;
 - a cable pull: both firmwares see port 4 go down and come back, and the
-  traffic across it stops and resumes.
+  traffic across it stops and resumes;
+- the same right after a host's cable, while b's ovsdb-server stands still, as
+  on a busy machine: Open vSwitch 3.5.0 misses that for good if its namespace
+  has no address, so ovs-rtlpg's tools/privovs.py gives it one.
 Needs sudo; skipped without it.
 """
-import argparse, os, re, subprocess, sys
+import argparse, os, re, subprocess, sys, threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Net
+from privovs import sudo
 import fwcli
 from console import PROMPT, boot_mac
 from waits import settled, until
@@ -132,6 +136,15 @@ def main():
         check(down and up, "a cable pull: both firmwares see port 4 go down and come back")
         back = reaches("h1", "h3")
         check(gone and back, "and h1 -> h3 stops while it's out, and works again after")
+
+        sb = len(cb.log)
+        with open(os.path.join(net.labs["b"].dir, "ovsdb.pid")) as f:
+            pid = f.read().strip()
+        sudo("kill", "-STOP", pid)
+        threading.Timer(0.5, sudo, ("kill", "-CONT", pid)).start()
+        net.sh("h2", "ip", "link", "set", "eth0", "down", check=True)
+        net.link("b.4", False)
+        check(link_seen(cb, CABLE_PHYS, False, sb), "pulled right after h2's cable, while b's ovsdb-server stands still: b's firmware sees that, too")
     finally:
         net.stop()
 
