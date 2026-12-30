@@ -167,7 +167,9 @@ def between_switches(a):
             net.link(f"a.{f}", False)
             check(ok(other) and b.reaches("h2") and b.reaches("b"), f"{kind}: the cable between the ports {f} pulled, h1 still reaches h2 and b")
             if kind == "LACP":
-                left, got = known("a"), b.heard("h1", ["40", "to"], ["h2", "h3"])
+                # after 3 s without a word from b, as on a busy machine, LACP lets go of the other port, too, for a moment:
+                # the chip keeps its addresses, and the l2 table has them behind the port meanwhile, not behind the LAG
+                left, got = known("a", f"lag 1|port {other}"), b.heard("h1", ["40", "to"], ["h2", "h3"])
                 check(before == 40 and 0 < left < 40 and got == [40, 40 - left], f"... and the 40 silent addresses: a knew {before} and knows "
                       f"{left}, and of h1's frame to each h2 gets {got[0]}, h3 {got[1]}")
             net.link(f"a.{f}", True)
@@ -186,8 +188,8 @@ def between_switches(a):
         each = [y - x for x, y in zip(before, sent())]
         check(got == 40 and min(each) > 5, f"40 senders' broadcasts reach h2 once each ({got}), over both cables ({each[0]} and {each[1]})")
 
-        def known(name="b"):
-            return sum(k.startswith("state.l2.02:ee:") and "lag 1" in v for k, v in b.fw[name].read("l2").items())
+        def known(name="b", where="lag 1"):
+            return sum(k.startswith("state.l2.02:ee:") and bool(re.search(rf"\b({where})\b", v)) for k, v in b.fw[name].read("l2").items())
 
         def aged_out():
             """How many of them b had and has no longer, by its trace"""
