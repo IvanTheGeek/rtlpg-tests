@@ -75,7 +75,7 @@ net: need-image
 		"net/test_loop.py $(FW_IMAGE)" "net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
 		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
-		"net/test_sfp_port.py $(FW_IMAGE)" \
+		"net/test_cages.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
 		"net/test_mirror.py $(FW_IMAGE)" "net/test_one_step.py $(FW_IMAGE)" "net/test_random.py $(FW_IMAGE)")
 
