@@ -292,13 +292,15 @@ def main():
 
         config("bw in 1 1000", "bw in 3 0100", "bw in 3 drop")
         limits = {(1, 2): 4096, (3, 4): 256}
-        for _ in range(5):		# TCP is slow for a while after the machine stood still
+        # When the machine stood still, TCP is slow for a while. Or it is too fast: what came in the first second is read
+        # after it, or the 64 KB that the limit lets in at the start come only then
+        for _ in range(5):
             got = tcp(limits)
-            if not all(got.values()) or all(got[ends] > 0.6 * rate for ends, rate in limits.items()):
+            held = {ends: 0.6 * rate < got[ends] < 1.1 * rate for ends, rate in limits.items()}
+            if not all(got.values()) or all(held.values()):
                 break
         for (frm, to), rate in limits.items():
-            n = got[frm, to]
-            check(0.6 * rate < n < 1.1 * rate, f"TCP into port {frm}, limited to {rate} kbit/s: {n:.0f} get through{' (3920 on a switch)' if rate == 4096 else ''}")
+            check(held[frm, to], f"TCP into port {frm}, limited to {rate} kbit/s: {got[frm, to]:.0f} get through{' (3920 on a switch)' if rate == 4096 else ''}")
     finally:
         net.stop()
     print("test_limits: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
