@@ -15,6 +15,9 @@ the start. For each cage in turn:
 - the port's speed set, and back to auto: a link after each;
 - the module pulled: no link.
 The other cage's port stays as it is meanwhile.
+
+An image for another revision of a board, whose cages are wired otherwise,
+never finds the modules, and fails here: their SerDes stay off.
 """
 import argparse, json, os, re, subprocess, sys, tempfile
 from test_port_status import Bench, PROMPT, fwcli, paths
@@ -57,9 +60,17 @@ def main():
     def after(ms, *lines):
         """links(), after these lines and that time"""
         for line in lines:
-            fw.config(line) if line.startswith("sfp") else fw.send(line)
+            fw.send(line)
         b.advance(b.now + ms * 1000)
         return links()
+
+    def speed(s, how):
+        """links(), after a cage's speed was set: by the cage's number, or by its port's, as RTLPlayground's own firmware has it"""
+        try:
+            fw.config(f"sfp {s} {how}")
+        except fwcli.Refused:
+            fw.config(f"sfp {cages[s][1]} {how}")
+        return after(3000)
 
     def modes():
         return int(re.search(r"VAL: 0x([0-9a-f]{8})", fw.send(f"regget {SDS_MODES}"))[1], 16)
@@ -86,7 +97,7 @@ def main():
             was = modes()
             got = after(500, f"regset {SDS_MODES} {was | off:08x}"), after(500, f"regset {SDS_MODES} {was:08x}")
             check(was & off != off and got == (none, up), f"its SerDes off: no link; on again, in mode {(was & off) >> SHIFT[phys]:#x}: a link {got}")
-            got = after(3000, f"sfp {s} 2g5"), after(3000, f"sfp {s} auto")
+            got = speed(s, "2g5"), speed(s, "auto")
             check(got == (up, up) and modes() == was, f"its speed set to 2.5G, and back to auto: a link {got}, SDS_MODES as before {modes() == was}")
             b.sfp(s, None)
             got = after(3000)
