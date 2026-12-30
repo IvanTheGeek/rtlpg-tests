@@ -61,8 +61,9 @@ core: need-image unit
 # a spare one, IGMP snooping against silicon, loop detection, on one switch and
 # on two neighbours, frames for the neighbour alone (BPDUs, LLDP, LACP), link
 # aggregation, a port switched off, the port counters against the hosts', rate
-# limits and storm control, port mirroring, the random number in logins and
-# DHCP, and three switches in a row
+# limits and storm control, port mirroring, a setting that loses no frame it
+# doesn't concern, the random number in logins and DHCP, and three switches in a
+# row
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_many_hosts.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" \
@@ -71,7 +72,7 @@ net: need-image
 		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
-		"net/test_mirror.py $(FW_IMAGE)" "net/test_random.py $(FW_IMAGE)")
+		"net/test_mirror.py $(FW_IMAGE)" "net/test_one_step.py $(FW_IMAGE)" "net/test_random.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
 update: need-image
