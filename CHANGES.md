@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first eighteen fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first nineteen fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -25,6 +25,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_mirror.py`, and cases in `fabric/test_flows.py` and `vm/test_vm.py`: port mirroring, with traffic; 207 of its frames were sent to a switch with an RTL8372, too, and have to go the same ways | `mirror`, on top of `limits` | |
 | `net/test_random.py`: every login to the web page, and every DHCP request, gets a new random number from the chip | `random-number` | |
 | `fw/test_typing.py`: a long line typed at once comes into the CLI whole, and so does one typed at the first prompt; fails with a firmware from before the object model | `serial-speed` | |
+| `net/test_topo.py` too: a cable between two switches that is pulled while Open vSwitch waits for its database is out for the firmware | `pulled-cable`, on top of `waits` | |
 | `lib/waits.py`: the tests with real hosts wait for a sign that a thing is done, not for a time, which a busy machine lets pass; `net/test_net.py`, `test_switching.py` and `test_topo.py`, too. With 40 tests at once, 1 of 118 runs failed though nothing was wrong, 11 when each also stood still for up to 0.9 s now and then, and 14 with a simulator several times slower. Now it is 0, 1 and 0, and that one is an Open vSwitch that missed a link's change | `waits`; most branches with a test in `net/` go on top of it | |
 | `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `net/test_update.py`: the upload stops halfway until the firmware has confirmed its boot, as rtlsim's flash trace shows; it went by the clock, and on a busy machine it failed 6 times of 40 | `update-confirm` | |
