@@ -1,28 +1,36 @@
 #!/usr/bin/env python3
-"""test_mac_boot.py - a `mac` line in the startup config must not leave the
-switch deaf (logicog/RTLPlayground #818).
+"""test_mac_boot.py - a saved MAC address must not leave the switch deaf
+(logicog/RTLPlayground #818).
 
-    net/test_mac_boot.py IMAGE [--board FILE] [--rtlsim build/rtlsim] [--port 4]
+    net/test_mac_boot.py IMAGE [--board FILE] [--rtlsim build/rtlsim]
 
-IMAGE must carry a `mac` line in its startup config, e.g.
-    make MACHINE=... CONFIG=cfg.txt   (cfg.txt: ip/gw/netmask plus "mac 8c:a6:82:70:9b:07")
+ARP arrives on a front port while the firmware boots, as from a chatty PC.
+Before #880 the linker put parse_mac()'s spilled `__bit again` on rx_irq (bit
+0x01): a frame latched during the boot (isr_ext1 masks EX1) was lost when the
+saved config's `mac` line ran, EX1 never came back, and the switch received
+nothing until a reboot. 7957081 and dfe0c1f fail, 6496638 passes.
 
-Broadcast ARP arrives on a front port while the firmware boots, as from a
-chatty PC. Before #880 the linker put parse_mac()'s spilled `__bit again` on
-rx_irq (bit 0x01): a frame latched during the boot (isr_ext1 masks EX1) was
-lost when the config's `mac` line ran, EX1 never came back, and the switch
-received nothing until a reboot. Then it answers no ARP, also not after a live
-`mac` change. Measured: 7957081 and dfe0c1f fail, main 6496638 passes.
-No sudo needed: the peer is this script on rtlsim's --nic socket.
+So: a first boot, to save a MAC on the flash chip, and a second one from that
+chip, with an ARP request every 0.1 ms. The switch has to answer a ping then,
+from the saved MAC, and once more after that has been changed on the running
+switch, with ARP arriving again. The time is the firmware's own (rtlsim
+--control), so the frames meet it at the same places in every run, however
+busy the machine is.
 """
-import argparse, os, socket, struct, sys, tempfile, time
+import argparse, json, os, struct, subprocess, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "../fw"))
-from console import Console, PROMPT, DEFAULT_IP, switch_ip
+sys.path.insert(0, os.path.join(paths.OVS, "tests"))
+import fwcli
+import test_nic
+from console import DEFAULT_IP, SWITCH_INIT, peer_ip
+from handmade import ping
+from rtlsim_ctl import Sim
+from test_nic import PEER_MAC, eth, ip_bytes
 
-PEER_MAC = bytes.fromhex("020000818001")
+PROMPT = r"\n(\[confirm [0-9]+\] )?\*?> "
+SAVED, CHANGED = "02:00:00:81:80:98", "02:00:00:81:80:99"
+FLASHCFG = os.path.join(paths.OVS, "tools/flashcfg.py")
 failures = 0
 
 
@@ -32,57 +40,66 @@ def check(cond, msg):
     failures += not cond
 
 
-def arp_request(target_ip):
-    ip = bytes(int(x) for x in target_ip.split("."))
-    f = (b"\xff" * 6 + PEER_MAC + b"\x08\x06" + bytes.fromhex("0001080006040001")
-         + PEER_MAC + ip[:3] + b"\x01" + b"\x00" * 6 + ip)
-    return f + b"\x00" * (60 - len(f))
+class Switch(Sim):
+    """The firmware on a flash chip that is a file, and one computer, at the
+    first copper port."""
+    def __init__(self, a, chip):
+        super().__init__(a.image, board=a.board, flash=chip, rtlsim=a.rtlsim, args=SWITCH_INIT, stderr=subprocess.DEVNULL)
+        # front port 1 (rtlsim's default board: the SWTG024AS, physical port 4)
+        self.port = next(p["phys"] for p in json.load(open(a.board))["ports"] if "sfp" not in p) if a.board else 4
+        self.link(self.port, True)
 
+    def prompt(self, arriving=None):
+        """On to the prompt, with this frame arriving every 0.1 ms; returns
+        what the console has said."""
+        for _ in range(600000 if arriving else 1):
+            if arriving:
+                self.nic_inject(self.port, arriving)
+            if self.run_until_uart(PROMPT, max_ms=0.1 if arriving else 60000) is not None:
+                return self.uart_text().replace("\r", "")
+        sys.exit("FAIL  the firmware comes to its prompt")
 
-class Peer:
-    """The far end of rtlsim's --nic socket (QEMU stream framing)."""
-    def __init__(self, path):
-        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        for _ in range(400):
-            try:
-                self.s.connect(path)
+    def boot(self, arriving=None):
+        self.prompt(arriving)
+        self.run(100)			# the older firmware loses what is typed right at its first prompt
+
+    def type(self, line, arriving=None):
+        self.uart_read()
+        self.uart_write(line + "\r")
+        return self.prompt(arriving)
+
+    def answers_from(self, mac):
+        """Whether it answers a ping to this MAC, and from it."""
+        test_nic.SWITCH_MAC = bytes.fromhex(mac.replace(":", ""))
+        frame, answer = ping()
+        self.nic_capture(True)
+        for _ in range(1000):		# until what arrived before has left room for it
+            if self.nic_inject(self.port, frame):
                 break
-            except OSError:
-                time.sleep(0.005)
-        self.s.setblocking(False)
-        self.buf = b""
-
-    def send(self, f):
-        try:
-            self.s.send(struct.pack("!I", len(f)) + f)
-        except BlockingIOError:
-            pass
-
-    def arp_replies(self):
-        try:
-            while True:
-                d = self.s.recv(65536)
-                if not d:
-                    break
-                self.buf += d
-        except BlockingIOError:
-            pass
-        n = 0
-        while len(self.buf) >= 4 and len(self.buf) >= 4 + struct.unpack("!I", self.buf[:4])[0]:
-            ln = struct.unpack("!I", self.buf[:4])[0]
-            f, self.buf = self.buf[4:4 + ln], self.buf[4 + ln:]
-            n += f[:6] == PEER_MAC and f[12:14] == b"\x08\x06" and f[20:22] == b"\x00\x02"
-        return n
+            self.run(1)
+        self.run(1000)
+        return any(p == self.port and answer(f) and f[6:12] == test_nic.SWITCH_MAC for _, p, f in self.nic_read())
 
 
-def answered(peer, ip, tries=10):
-    peer.arp_replies()
-    got = 0
-    for _ in range(tries):
-        peer.send(arp_request(ip))
-        time.sleep(0.1)
-        got += peer.arp_replies()
-    return got
+def save(a, chip):
+    """A flash chip with SAVED in the switch's config, the rest as it was.
+    test_nic's addresses are this firmware's from here on."""
+    with Switch(a, chip) as sw:
+        sw.boot()
+        fw = fwcli.FwCli(sw.type)
+        ip = fw.read("ip").get("state.mgmt.ip") or DEFAULT_IP
+        test_nic.SWITCH_IP, test_nic.PEER_IP = ip_bytes(ip), ip_bytes(peer_ip(ip))
+        if fw.om:
+            fw.config(f"mac {SAVED}")
+            return "ok" in sw.type("save")
+    # the older firmware's is a list of commands, by now the default one's, where its layout has it
+    for layout in "compact", "standard":
+        flashcfg = [sys.executable, FLASHCFG, chip, "--layout", layout]
+        lines = subprocess.run(flashcfg, capture_output=True, text=True, check=True).stdout.splitlines()
+        if lines:
+            subprocess.run(flashcfg + [x for l in lines + [f"mac {SAVED}"] for x in ("--set", l)], check=True)
+            return True
+    return False
 
 
 def main():
@@ -90,31 +107,19 @@ def main():
     ap.add_argument("image")
     ap.add_argument("--board")
     ap.add_argument("--rtlsim", default=paths.RTLSIM)
-    ap.add_argument("--port", type=int, default=4)
     a = ap.parse_args()
 
-    sock = os.path.join(tempfile.mkdtemp(prefix="rtlsim-macboot-"), "nic.sock")
-    extra = ["--nic", sock, "--nic-port", str(a.port)] + (["--board", a.board] if a.board else [])
-    c = Console(a.rtlsim, a.image, extra)
-    try:
-        peer = Peer(sock)
-        # ARP every 2 ms until the prompt, so frames land during the boot
-        end = time.time() + 30
-        while time.time() < end and not c.expect(PROMPT, 0.002):
-            peer.send(arp_request(DEFAULT_IP))
-        check(PROMPT in c.log, "boots to the prompt with ARP arriving during the boot")
-        if b"MAC set to" not in c.log:
-            print("FAIL  the image's startup config has no mac line; build it with one (see the docstring)")
-            return 1
-        ip = switch_ip(c)
-        n = answered(peer, ip)
-        check(n >= 8, f"after a boot that applied the config's mac line, {ip} answers ARP ({n}/10)")
-        c.send("mac 02:00:00:81:80:99")
-        c.expect(PROMPT, 5)
-        n = answered(peer, ip)
-        check(n >= 8, f"and after a live mac change ({n}/10)")
-    finally:
-        c.close()
+    with tempfile.TemporaryDirectory() as d:
+        chip = os.path.join(d, "chip.bin")
+        check(save(a, chip), "a MAC address saved on the flash chip")
+        arp = eth(b"\xff" * 6, 0x0806, struct.pack("!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, 1, PEER_MAC, test_nic.PEER_IP,
+                                                  b"\0" * 6, test_nic.SWITCH_IP))
+        with Switch(a, chip) as sw:
+            sw.boot(arp)
+            check(sw.answers_from(SAVED), "a boot from it, with ARP arriving all the while: the switch answers a ping, from that MAC")
+            fwcli.FwCli(lambda line: sw.type(line, arp)).config(f"mac {CHANGED}")
+            check(sw.answers_from(CHANGED), "another MAC on the running switch, with ARP arriving again: it answers from that one")
+
     print("test_mac_boot: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
     return 1 if failures else 0
 
