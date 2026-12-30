@@ -43,21 +43,22 @@ unit:
 
 # No privilege, no image matrix: the boot against silicon, the NIC, L2
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, what the
-# firmware says of a port's link and what its speed setting does to it, and
-# control mode's holds on the boot image
+# firmware says of a port's link and what its speed setting does to it, when
+# an SFP cage's port has one, and control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \
 		"flash/test_boot0.py $(FW_IMAGE) $(FWB)" "fw/test_nic_ring.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_lacp.py $(FW_IMAGE) $(FWB)" "fw/test_port_status.py $(FW_IMAGE) $(FWB)" \
-		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" \
+		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" "fw/test_sfp_port.py $(FW_IMAGE) $(FWB)" \
 		$(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
-# and over OVS, switching, two switches cabled, IGMP snooping against silicon
+# and over OVS, switching, two switches cabled, an SFP cage that the firmware
+# has off, IGMP snooping against silicon
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
-		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
+		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_sfp_port.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
 update: need-image

@@ -29,7 +29,7 @@ object-model one (it answers `get port.1.pvid`). Reads go the same way:
 Beside this checkout: an RTLPlayground checkout, built (`make MACHINE=SWGT024_V2_0_UNMANAGED LAYOUT=compact`),
 and ovs-rtlpg with `make build/rtlsim`. Elsewhere: `RTLPG=` and `RTLSIM_OVS=`.
 
-    make core       # no privilege: boot vs silicon, NIC, flows, resets, NIC ring, LACP, port status and speed, holds
+    make core       # no privilege: boot vs silicon, NIC, flows, resets, NIC ring, LACP, port status and speed, SFP cages, holds
     make net        # sudo + Open vSwitch: Linux in netns, switching, two switches, IGMP vs silicon
     make update     # sudo: a web update on a persistent flash, a power cut in it
     make powercut   # a power cut at every step of a web install
@@ -49,8 +49,8 @@ that an update is safe on a real switch. The bench is the last gate.
 | Where | What |
 |---|---|
 | `lib/` | `paths.py` (where ovs-rtlpg and RTLPlayground are), `console.py` (what the firmware's console looks like: prompt, address, MAC, the switch-init write), `fwcli.py` (the two CLIs), `waits.py` (waiting for a thing to happen, not for a time; `test_waits.py` is its own test) |
-| `fw/` | the boot against silicon, LACP, what the firmware says of a port's link and what its speed and duplex setting does to it, the NIC ring, the console ring, control mode's holds |
-| `net/` | Linux against the firmware: TCP/IP, switching, topologies, IGMP, loop detection, uIP hardening, web update; `hardware/` the same probes for a real switch |
+| `fw/` | the boot against silicon, LACP, what the firmware says of a port's link and what its speed and duplex setting does to it, when an SFP cage's port has one, the NIC ring, the console ring, control mode's holds |
+| `net/` | Linux against the firmware: TCP/IP, switching, topologies, an SFP cage that the firmware has off, IGMP, loop detection, uIP hardening, web update; `hardware/` the same probes for a real switch |
 | `fabric/` | the flows the firmware's configurations compile to, against goldens |
 | `flash/` | installs, power cuts, the loader, standard to compact, PoE |
 | `oldnew/` | the old-vs-new harness and its translation table |
