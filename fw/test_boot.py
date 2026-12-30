@@ -12,8 +12,8 @@ silicon.
 - The prompt comes up, and CLI commands work against the modelled chip:
   registers, the VLAN table, the L2 table.
 - With a 10G module in SFP slot 1 (tools/mksfp.py), the firmware reads its
-  EEPROM over I2C when its SFP poll finds it, and in the sfp command; slot 2
-  stays empty.
+  EEPROM over I2C when its SFP poll finds it, and in the sfp command, and the
+  port is up at 10G then; slot 2 stays empty.
 - A board file (--board) sets the chip's identity (another UUID: another
   default MAC) and the modules in the cages (a path relative to it).
 - With --flash, the chip persists: the first boot writes the default config,
@@ -193,9 +193,8 @@ def main():
             light = not om or values(run(c, "get state.sfp.1.los")[1]).get("state.sfp.1.los") == "none"
         check(up and "<MODULE INSERTED>  Slot: 1" in boot and light
               and re.search(r"Rate: 67  Encoding: 06  Module: ACME ", boot) is not None
-              and (om or re.search(r"\tSFP IN\t10G\t", boot) is not None),
-              "an SFP module in slot 1: its port is up at 10G, its LOS pin says light (or the board has none), "
-              "the firmware reads its EEPROM")
+              and (om or re.search(r"\tSFP IN\t", boot) is not None),
+              "an SFP module in slot 1: the firmware finds it and reads its EEPROM, its LOS pin says light (or the board has none)")
         if om:
             f = cages[0]["front"]
             for _ in range(20):		# the diagnostics once the module is ready
@@ -220,6 +219,8 @@ def main():
             out = c.log[start:].decode(errors="replace")
             check(ok and "Slot 1 - Rate: 67" in out and "Options: 68" in out and "Vcc: 80e8" in out
                   and "Slot 2 - empty" in out, "the sfp command reads its identity and diagnostics")
+            ok, out = run(c, "stat")	# not the table of the boot: the SerDes was still off
+            check(ok and "\tSFP IN\t10G\t" in out, "its port is up at 10G")
         c.close()
 
     with tempfile.TemporaryDirectory() as d:
