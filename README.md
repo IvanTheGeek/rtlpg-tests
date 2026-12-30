@@ -34,7 +34,7 @@ there, with an error that says so.
 Beside this checkout: an RTLPlayground checkout, built (`make MACHINE=SWGT024_V2_0_UNMANAGED LAYOUT=compact`),
 and ovs-rtlpg with `make build/rtlsim`. Elsewhere: `RTLPG=` and `RTLSIM_OVS=`.
 
-    make core       # no privilege: boot vs silicon, NIC, flows, resets, NIC ring, LACP, port status and speed, crafted packets, holds
+    make core       # no privilege: boot vs silicon, NIC, flows, resets, NIC ring, LACP, port status and speed, SFP cages, crafted packets, holds
     make net        # sudo + Open vSwitch: Linux in netns, switching, two switches, IGMP vs silicon, a loop
     make update     # sudo: a web update on a persistent flash, a power cut in it
     make powercut   # a power cut at every step of a web install
@@ -56,8 +56,8 @@ that an update is safe on a real switch. The bench is the last gate.
 | Where | What |
 |---|---|
 | `lib/` | `paths.py` (where ovs-rtlpg and RTLPlayground are), `console.py` (what the firmware's console looks like: prompt, address, MAC, the switch-init write), `fwcli.py` (the two CLIs, and what a reply is; `test_fwcli.py` checks that), `waits.py` (waiting for a thing to happen, not for a time; `test_waits.py` is its own test) |
-| `fw/` | the boot against silicon, LACP, what the firmware says of a port's link and what its speed and duplex setting does to it, how many addresses a port has learned, the NIC ring, the console ring, a long line typed at the console and one at its first prompt, control mode's holds |
-| `net/` | Linux against the firmware: TCP/IP, switching, thousands of hosts at once, spanning tree's port states, a cable that moves to another port, topologies, a spare cable between two switches, three switches in a row with spanning tree, IGMP, the port counters, BPDUs, LLDP and LACP frames, link aggregation, rate limits and storm control, port mirroring, settings that change while frames pass, a port switched off, loop detection, the random number in logins and DHCP, uIP hardening (crafted TCP packets), a saved MAC with ARP arriving at the boot, web update; `handmade.py` is the computer whose packets are made by hand; `hardware/` the same probes for a real switch |
+| `fw/` | the boot against silicon, LACP, what the firmware says of a port's link and what its speed and duplex setting does to it, when an SFP cage's port has one, how many addresses a port has learned, the NIC ring, the console ring, a long line typed at the console and one at its first prompt, control mode's holds |
+| `net/` | Linux against the firmware: TCP/IP, switching, thousands of hosts at once, spanning tree's port states, a cable that moves to another port, topologies, a spare cable between two switches, three switches in a row with spanning tree, IGMP, the port counters, BPDUs, LLDP and LACP frames, link aggregation, rate limits and storm control, port mirroring, settings that change while frames pass, a port switched off, an SFP cage that the firmware has off, loop detection, the random number in logins and DHCP, uIP hardening (crafted TCP packets), a saved MAC with ARP arriving at the boot, web update; `handmade.py` is the computer whose packets are made by hand; `hardware/` the same probes for a real switch |
 | `fabric/` | the flows the firmware's configurations compile to, against goldens |
 | `flash/` | installs, power cuts, the loader, standard to compact, PoE |
 | `oldnew/` | the old-vs-new harness and its translation table |

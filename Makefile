@@ -43,17 +43,17 @@ unit:
 
 # No privilege, no image matrix: the boot against silicon, the NIC, L2
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, what the
-# firmware says of a port's link and what its speed setting does to it, how
-# many addresses a port has learned, a long line typed at the console, crafted
-# TCP packets that once hung the firmware or had it read past its memory, a
-# saved MAC with ARP arriving at the boot, and control mode's holds on the
-# boot image
+# firmware says of a port's link and what its speed setting does to it, when
+# an SFP cage's port has one, how many addresses a port has learned, a long
+# line typed at the console, crafted TCP packets that once hung the firmware or
+# had it read past its memory, a saved MAC with ARP arriving at the boot, and
+# control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \
 		"flash/test_boot0.py $(FW_IMAGE) $(FWB)" "fw/test_nic_ring.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_lacp.py $(FW_IMAGE) $(FWB)" "fw/test_port_status.py $(FW_IMAGE) $(FWB)" \
-		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" \
+		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" "fw/test_sfp_port.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_learned.py $(FW_IMAGE) $(FWB)" "fw/test_typing.py $(FW_IMAGE) $(FWB)" \
 		"net/test_uip_hardening.py $(FW_IMAGE) $(FWB)" "net/test_cve_2020_17437.py $(FW_IMAGE) $(FWB)" \
 		"net/test_tcp_data_offset.py $(FW_IMAGE) $(FWB)" "net/test_mac_boot.py $(FW_IMAGE) $(FWB)" \
@@ -64,10 +64,10 @@ core: need-image unit
 # cable that moves to another port, two switches cabled, with one cable or with
 # a spare one, IGMP snooping against silicon, loop detection, on one switch and
 # on two neighbours, frames for the neighbour alone (BPDUs, LLDP, LACP), link
-# aggregation, a port switched off, the port counters against the hosts', rate
-# limits and storm control, port mirroring, a setting that loses no frame it
-# doesn't concern, the random number in logins and DHCP, and three switches in a
-# row
+# aggregation, a port switched off, an SFP cage that the firmware has off, the
+# port counters against the hosts', rate limits and storm control, port
+# mirroring, a setting that loses no frame it doesn't concern, the random number
+# in logins and DHCP, and three switches in a row
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_many_hosts.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" \
@@ -75,6 +75,7 @@ net: need-image
 		"net/test_loop.py $(FW_IMAGE)" "net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
 		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
+		"net/test_sfp_port.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
 		"net/test_mirror.py $(FW_IMAGE)" "net/test_one_step.py $(FW_IMAGE)" "net/test_random.py $(FW_IMAGE)")
 

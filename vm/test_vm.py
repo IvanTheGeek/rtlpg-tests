@@ -6,7 +6,9 @@
 No root, no host networking: the VM's NICs are -netdev stream sockets this
 test is the other end of, and the firmware's console is a socket too. Boots
 twice on a copy of the data disk, with -fw_cfg putting a 10G module in SFP
-cage 1. Checks the console answers, the module is found, the switch answers
+cage 1 the first time, and with a NIC on that cage's port the second, which
+has it get one by itself.
+Checks the console answers, the module is found, the switch answers
 ARP on front port 1 and floods a broadcast to port 2, a unicast to a MAC
 learned on port 2 is switched there, storm control and a limit on what port 2
 sends out hold (here the kernel forwards, with meters of its own), port 3 gets
@@ -21,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "../lib"))
 import paths
 import fwcli
+from waits import until
 sys.path.insert(0, os.path.join(HERE, "../net"))
 from test_nic import Peer, eth, ip_bytes, PEER_MAC, PEER_IP, SWITCH_IP, SWITCH_MAC
 from console import DEFAULT_IP, peer_ip
@@ -190,7 +193,7 @@ def main():
             time.sleep(1)	# rtlsim writes flash.bin back within 50 ms (tools/vm/README.md)
         vm.close()
 
-        vm = VM(a.image, data, d)
+        vm = VM(a.image, data, d, nics=5)
         up = vm.expect(PROMPT, 90)
         if fw.om:
             name = fwcli.FwCli(fwcli.console_sender(vm), om=True).read("hostname").get("sys.hostname") if up else None
@@ -202,6 +205,17 @@ def main():
                                     ("second boot found it", b"Written default config" in vm.log),
                                     ("second boot's prompt", not up)) if bad]
         check(not why, "a second boot finds the flash the first left on the data disk" + (f"; not: {why}" if why else ""))
+        if up:
+            fw = fwcli.FwCli(fwcli.console_sender(vm), om=fw.om)
+            p1, p5 = Peer(vm.nic[0]), Peer(vm.nic[4])
+
+            def crosses():
+                p5.send(eth(b"\xff" * 6, 0x88b5, b"from port 5" * 5))
+                return p1.reply(0x88b5, lambda f: b"from port 5" in f, timeout=1) is not None
+            ok = until(crosses, 30)
+            sfp = {k: v for k, v in fw.read("sfp").items() if k.endswith(("present", "rate_mbps"))}
+            check(ok and sfp == {"state.sfp.1.present": "on", "state.sfp.1.rate_mbps": "1300", "state.sfp.2.present": "off"},
+                  f"it has a NIC on front port 5, too, an SFP cage, which gets a 1G module by itself: a broadcast from there gets to port 1 {ok, sfp}")
         if not up:
             print("  firmware console:", vm.log.decode(errors="replace")[-300:])
             print("  qemu:", open(os.path.join(d, "qemu.log"), errors="replace").read()[-500:])
