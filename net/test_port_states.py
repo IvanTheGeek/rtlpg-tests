@@ -15,32 +15,40 @@ test sets port 2's with the CLI's regset:
 - what is for an address that was learned there goes to nobody while the port
   is learning, and to host 2 alone once it is forwarding;
 - host 1's address comes in on the learning port, as through a loop: it is known
-  there from then on, and host 3 doesn't reach host 1 until that sends again.
-An RTL8372 gave the first two answers when it was asked in the same way, and it
-lost what was for a host whose broadcasts a loop had brought to a learning port.
+  there from then on, and host 3 doesn't reach host 1 until that sends again;
+- with `igmp on`, host 2's IGMP report reaches the firmware in each state: it
+  puts the port into the report's group.
+An RTL8372 gave the first two answers and the last when it was asked in the same
+way, and it lost what was for a host whose broadcasts a loop had brought to a
+learning port.
 
 Then the firmware's spanning tree opens the port: it blocks for 4 seconds and
 learns for 4, the shortest there is, or longer if the machine is too busy for
 that. Who sent something in the first isn't known, and what is for him goes to
 all; who did in the second is, and what is for him goes to host 2 alone from
-the first frame on.
+the first frame on. A report reaches the firmware from there as before, and now
+it has to drop it: RTLPlayground's does since 2026-11-09, and one from before
+puts a port into a group that spanning tree has closed.
 
 That nobody gets a frame is certain once later ones have come, and so is that
-the switch doesn't know a sender, once it knows a later one.
+the switch doesn't know a sender, once it knows a later one, or that the firmware
+drops a report, once it has taken a later one.
 Needs sudo; skipped without it.
 """
-import argparse, itertools, os, re, subprocess, sys
+import argparse, itertools, os, re, struct, subprocess, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import Lab
+from hwprobe import Switch
 from console import PROMPT
 import fwcli, waits
 from waits import settled, until
 
 failures = 0
 SW_IP, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24", "3": "192.168.2.13/24"}
-SHIFT = 2 * 5			# front port 2's two bits in MSTP_STATES: physical 5 on the SWTG024AS
+PHYS = {"1": 4, "2": 5}		# front port: physical, on the SWTG024AS
+SHIFT = 2 * PHYS["2"]		# front port 2's two bits in MSTP_STATES
 STATES = "disabled", "blocking", "learning", "forwarding"
 DISABLED, BLOCKING, LEARNING, FORWARDING = range(4)
 ALL = "ff" * 6
@@ -70,6 +78,23 @@ def check(cond, msg):
     failures += not cond
 
 
+def csum(b):
+    s = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    return struct.pack("!H", ~(s % 0xffff) & 0xffff)
+
+
+class Groups(Switch):
+    """The groups in the chip's table, read with the firmware's regget and regset"""
+    def __init__(self, typed):
+        super().__init__("rtlsim")
+        self.cmd = lambda *lines: "".join(map(typed, lines))
+
+    def ports(self, group):
+        """Those that are in this one, physical"""
+        found, _, _, b, c = self.l3mc_lookup(group)
+        return {p for p in range(10) if ((c & 0xff) << 2 | b >> 30) >> p & 1} if found else set()
+
+
 class Host:
     numbers = itertools.count(1)
 
@@ -92,6 +117,13 @@ class Host:
         self.heard((to + mac + "88b5" + n).ljust(120, "0"))
         return n
 
+    def joins(self, mac, group):
+        """An IGMP report, version 2, from that address"""
+        to = bytes(int(x) for x in group.split("."))
+        head, tail = struct.pack("!BBHIBB", 0x45, 0, 28, 0, 1, 2), bytes((192, 168, 2, 12)) + to
+        says = b"\x16\0" + csum(b"\x16\0" + to) + to
+        self.heard("01005e" + bytes((to[1] & 0x7f, *to[2:])).hex() + mac + "0800" + (head + csum(head + tail) + tail + says).hex().ljust(92, "0"))
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -102,17 +134,25 @@ def main():
         print("port_states: no passwordless sudo, skipped")
         return 0
     lab = Lab(a.image, name=f"g{os.getpid() % 100000}", hosts=HOSTS, rtlsim=a.rtlsim, console=True, stderr=open(os.devnull, "w"))
-    hosts, macs = {}, (f"02eeee0000{n:02x}" for n in itertools.count(1))
+    hosts, macs, free = {}, (f"02eeee0000{n:02x}" for n in itertools.count(1)), (f"239.1.1.{n}" for n in itertools.count(1))
+
+    def typed(line):
+        """The answer to a command that the firmware has got whole, as its echo shows: one from before the object model loses
+        some of what is typed while it is busy"""
+        for _ in range(20):
+            if line in (answer := fw.cmd(line)):
+                return answer
+        raise SystemExit(f"port_states: {line!r} doesn't get through")
 
     def register():
         """All ports' states"""
-        return int(re.search(r"VAL: 0x([0-9a-f]{8})", fw.cmd("regget 5310"))[1], 16)
+        return int(re.search(r"VAL: 0x([0-9a-f]{8})", typed("regget 5310"))[1], 16)
 
     def state():
         return register() >> SHIFT & 3
 
     def set_state(s):
-        fw.cmd(f"regset 5310 {register() & ~(3 << SHIFT) | s << SHIFT:08x}")
+        typed(f"regset 5310 {register() & ~(3 << SHIFT) | s << SHIFT:08x}")
         return comes(s)
 
     def in_force():
@@ -150,26 +190,39 @@ def main():
         in_force()
         return ok
 
+    def taken(front):
+        """A host there joins a group that nobody has been in, and the firmware puts the port into it"""
+        group = next(free)
+        hosts[front].joins(next(macs), group)
+        return until(lambda: PHYS[front] in groups.ports(group))
+
     def opens(delay):
         """Spanning tree opens port 2, with so many seconds in each state on the way, and host 2 sends something in each: {state:
-        from which address}. None if the port wasn't in it any more when the frame was through"""
+        from which address}, and {state: whether the firmware takes host 2's report}. None if the port wasn't in it any more when
+        the frame was through"""
         fw.config("stp off")
         set_state(DISABLED)
         fw.config("stp maxage 6", f"stp fwd {delay}", "stp port 2 edge off", "stp on")
-        senders = {}
+        senders, joined = {}, {}
         for s in BLOCKING, LEARNING:
             in_time = comes(s)
             hosts["2"].send(senders.setdefault(STATES[s], next(macs)))
             through()
+            group = next(free)
+            hosts["2"].joins(next(macs), group)
+            in_time &= taken("1")		# a later one
+            joined[STATES[s]] = PHYS["2"] in groups.ports(group)
             if not in_time or state() != s:
                 return None
-        return senders if comes(FORWARDING) else None
+        return (senders, joined) if comes(FORWARDING) else None
 
     try:
         lab.start(attach=False)
         check(lab.console.expect(PROMPT, 60), "boots to the prompt")
         fw = fwcli.FwCli(fwcli.console_sender(lab.console))
+        groups = Groups(typed)
         fw.config(f"ip {SW_IP}")
+        fw.config("igmp on")
         lab.attach()
         for f in HOSTS:		# from now on it has a link
             settled(lab, lab.host_ns(f), SW_IP)
@@ -189,6 +242,7 @@ def main():
                   f"{name}: a broadcast of host 2's goes to {'hosts 1 and 3' if both else 'nobody'}, and one of host 1's to {'hosts 2 and 3' if both else 'host 3 alone'} {got}")
             got = known(mac) if s >= LEARNING else port_of(mac) is not None
             check(got == (s >= LEARNING), f"{name}: the switch {'knows' if s >= LEARNING else 'does not know'} who sent it{', on port 2' if s >= LEARNING else ''}")
+            check(taken("2"), f"{name}: the firmware gets host 2's IGMP report, and puts port 2 into its group")
             if s == LEARNING:
                 learned = mac
                 got = who_gets(hosts["1"].send(next(macs), learned))
@@ -206,10 +260,12 @@ def main():
               f"host 1's address comes in on the learning port 2: it is known there, and host 3's frame doesn't reach host 1 until that sends again {at_1, at_2, again}")
 
         for delay in 4, 8, 15, 30, 30, 30:		# a machine that is too busy lets the time for a state go by
-            if (senders := opens(delay)) or waits.given_up:
+            if (opened := opens(delay)) or waits.given_up:
                 break
-        check(senders, "spanning tree on: port 2 is blocking, then learning, then forwarding, and host 2 sends something in the first two")
-        got = {s: (port_of(mac), who_gets(hosts["1"].send(next(macs), mac))) for s, mac in (senders or {}).items()}
+        check(opened, "spanning tree on: port 2 is blocking, then learning, then forwarding, and host 2 sends something in the first two")
+        senders, joined = opened or ({}, None)
+        check(joined == {"blocking": False, "learning": False}, f"the firmware drops host 2's IGMP reports while it keeps the port closed {joined}")
+        got = {s: (port_of(mac), who_gets(hosts["1"].send(next(macs), mac))) for s, mac in senders.items()}
         check(got == {"blocking": (None, ["2", "3"]), "learning": ("2", ["2"])},
               f"open now, the switch knows who sent something while it was learning, and what is for him goes to host 2 alone; "
               f"what is for the one from before that goes to all {got}")
