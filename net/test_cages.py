@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""test_sfp_port.py - a port in an SFP cage whose SerDes the firmware has off is down, at both ends.
+"""test_cages.py - a port in an SFP cage whose SerDes the firmware has off is down, at both ends.
 
-    net/test_sfp_port.py IMAGE [--rtlsim build/rtlsim]
+    net/test_cages.py IMAGE [--rtlsim build/rtlsim]
 
 Switches a and b (tools/rtlswitch.py Net), a cable from cage to cage, their
 front ports 5; hosts h1 on a.1, h2 on a.6, in a's other cage, and h3 on b.1.
@@ -91,7 +91,7 @@ def main():
         check(ok and until(lambda: reaches("h2")), "on again: h2 has its link back, and h1 reaches it")
     finally:
         net.stop()
-    print("test_sfp_port: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
+    print("test_cages: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
     return 1 if failures else 0
 
 

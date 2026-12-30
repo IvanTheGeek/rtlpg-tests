@@ -58,7 +58,7 @@ core: need-image unit
 # has off, IGMP snooping against silicon
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
-		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_sfp_port.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
+		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_cages.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
 update: need-image
