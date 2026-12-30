@@ -43,7 +43,9 @@ and ovs-rtlpg with `make build/rtlsim`. Elsewhere: `RTLPG=` and `RTLSIM_OVS=`.
     make oldnew OLD=... NEW=...   # two images, the same scenarios, compared (oldnew/README.md)
 
 Every test of a tier runs, and the tier fails if any did. `ci/run.sh RTLPG OVS [TIER...]`
-is what RTLPlayground's CI runs.
+is what RTLPlayground's CI runs. The tests with real hosts wait for what they need, not
+for a time (`lib/waits.py`): a busy machine makes them slower, and doesn't make them fail.
+What never comes costs a minute, and what is missing after that a tenth of one each.
 
 These tests are functional, not timing-faithful: rtlsim's flash and clock
 aren't the chip's. A pass says the logic and the flash contents are right, not

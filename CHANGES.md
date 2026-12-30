@@ -12,19 +12,20 @@ the simulator's `main`, which is what they are for.
 | `net/test_link_local.py`: BPDUs, LLDP and LACP frames go no further than the switch, which knows who sent them | `link-local` | |
 | `net/test_port_states.py`: what a port passes and learns in each of spanning tree's states, and that the switch knows who is there once spanning tree opens the port | `learning-state` | |
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
-| `net/test_lag.py` too: with one cable of a LAG pulled, the switch still knows who is behind it, and with both no longer | `lag-link-down`, on top of `lag` | |
+| `net/test_lag.py` too: with one cable of a LAG pulled, the switch still knows who is behind it, and with both no longer. With LACP, which takes that port out of the LAG, a frame for a host that says nothing still arrives | `lag-link-down`, on top of `lag` | |
 | `net/test_spare_cable.py`: two switches with two cables between them and spanning tree on: what the switch sends by itself leaves by the working cable alone, and the spare one takes over. And `oldnew`'s `config` scenario waits up to 10 s for an answer that comes later than before, since `stp on` holds the page's own port too | `spare-cable` | |
 | `net/test_three_switches.py`: three switches in a row with spanning tree on: whichever end is the root, the other one stays in reach | `three-switches` | |
 | `net/test_port_off.py`: a port switched off in the firmware is down, at both ends | `port-off` | |
 | `fw/test_port_status.py`: the firmware says of a copper port's link what it is, on the console and by LLDP | `port-status` | |
 | `fw/test_port_speed.py`: a port's speed and duplex setting changes its link, and the firmware lists what the other end offers; `net/test_port_off.py`: a port set to a speed that the other end doesn't have is down at both ends | `port-speed` | |
 | `net/test_counters.py`: the firmware's port counters, to the frame and the byte as the hosts have them | `port-counters` | |
-| `net/test_link_down.py`: the switch forgets the addresses of a port whose cable is pulled, so that a computer that moves is reached | `link-down` | |
+| `net/test_link_down.py`: the switch forgets the addresses of a port whose cable is pulled, so that a computer that moves is reached, even one that sends a single frame as it comes up | `link-down` | |
 | `fw/test_learned.py`: how many addresses a port has learned, as the firmware shows it | `learned-count` | |
 | `net/test_limits.py`, and a case in `fabric/test_flows.py`: rate limits and storm control, with traffic | `limits`, on top of `lag`, `link-local` and `flow-goldens-more` | |
 | `net/test_mirror.py`, and cases in `fabric/test_flows.py` and `vm/test_vm.py`: port mirroring, with traffic; 207 of its frames were sent to a switch with an RTL8372, too, and have to go the same ways | `mirror`, on top of `limits` | |
 | `net/test_random.py`: every login to the web page, and every DHCP request, gets a new random number from the chip | `random-number` | |
 | `fw/test_typing.py`: a long line typed at once comes into the CLI whole, and so does one typed at the first prompt; fails with a firmware from before the object model | `serial-speed` | |
+| `lib/waits.py`: the tests with real hosts wait for a sign that a thing is done, not for a time, which a busy machine lets pass; `net/test_net.py`, `test_switching.py` and `test_topo.py`, too. With 40 tests at once, 1 of 118 runs failed though nothing was wrong, 11 when each also stood still for up to 0.9 s now and then, and 14 with a simulator several times slower. Now it is 0, 1 and 0, and that one is an Open vSwitch that missed a link's change | `waits`; most branches with a test in `net/` go on top of it | |
 | `net/test_loop.py` runs in `make net`, and works on the object-model firmware, whose web UI has no `/loop.json` | `loop-test` | |
 | `net/test_update.py`: the upload stops halfway until the firmware has confirmed its boot, as rtlsim's flash trace shows; it went by the clock, and on a busy machine it failed 6 times of 40 | `update-confirm` | |
 | `lib/fwcli.py`: a command's answer ends at its first prompt. When the firmware said something right behind it, of a link or of spanning tree, the test waited 10 s for another prompt, in vain | `console-prompt` | |
