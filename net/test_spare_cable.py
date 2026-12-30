@@ -32,7 +32,7 @@ failures = 0
 IP = {"a": "192.168.2.2", "b": "192.168.2.3", "h1": "192.168.2.11", "h2": "192.168.2.12"}
 NOBODY = "192.168.2.250"
 PHYS = {"1": 4, "3": 6, "4": 7}		# front ports on the SWTG024AS
-FORWARDING = 3				# in MSTP_STATES, 2 bits a port
+BLOCKING, FORWARDING = 1, 3		# in MSTP_STATES, 2 bits a port
 CABLES = [["a.3", "b.3"], ["a.4", "b.4"]]
 # in a namespace: for a line in, a line out for each frame that has arrived at the interface since the last one, its addresses
 # and EtherType, and an empty one
@@ -107,7 +107,7 @@ def main():
 
     try:
         net.start(ready=PROMPT, after_boot=settings)
-        until(lambda: sorted(states().values())[1:] == [FORWARDING] * 5, 180)
+        until(lambda: sorted(states().values()) == [BLOCKING] + [FORWARDING] * 5, 180)
         s = states()
         blocked = [e for e, v in s.items() if v != FORWARDING]
         check(len(blocked) == 1 and blocked[0][2] in "34", f"spanning tree blocks one end of one cable: {blocked}, {s}")
