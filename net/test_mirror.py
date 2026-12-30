@@ -24,7 +24,8 @@ and tell what comes to them, and with which VLAN tag:
 - the mirror port hears a ping of the switch both ways, each frame once, and
   all of a TCP connection between two hosts;
 - a neighbour's loop probe is copied, too, while the switch looks for loops;
-- with the mirror off, all is as before.
+- with the mirror off, all is as before;
+- a restart forgets a mirror and a VLAN that nobody saved.
 Needs sudo; skipped without it.
 """
 import argparse, json, os, re, struct, subprocess, sys, time
@@ -34,7 +35,7 @@ sys.path.insert(0, os.path.join(paths.OVS, "tools"))
 from rtlswitch import DEFAULT_BOARD, Net
 import fwcli
 from console import PROMPT
-from waits import settled
+from waits import settled, until
 
 SW_IP = "192.168.2.2"
 PORT = {"A": 1, "B": 2, "M": 3, "R": 4, "S": 6}		# front ports
@@ -426,6 +427,30 @@ def loop_probes(b):
     b.fw.config("loop off", "pvid 2 1", "vlan 10 d")
 
 
+def after_a_restart(b):
+    b.fw.config("mirror 3 2", "vlan 10 1t 2t")
+
+    def there(want):
+        b.hello()
+        return [where(g) for g in b.until(lambda got: [where(g) for g in got] == want, lambda: [("A", b.frame("A", "B", t)) for t in (b"", tag(10))])]
+    got = [there(["B,M", "B:10,M:10"])]
+    c = b.net.labs["s"].console
+    c.send("do sys.reset" if b.fw.om else "reset")
+    c.expect(re.compile(rb"Setting MAC to: .*" + PROMPT.pattern, re.S), 60)		# the boot's prompt
+    fw = fwcli.FwCli(fwcli.console_sender(c, 3), om=b.fw.om)
+
+    def takes_it():
+        """The older firmware loses what is typed at its first prompt, or while it says which links are up"""
+        try:
+            return fw.config(f"ip {SW_IP}")
+        except (fwcli.NoAnswer, fwcli.Refused):
+            return False
+    until(takes_it)
+    b.in_force()
+    got.append(there(["B", "-"]))
+    check(got == [["B,M", "B:10,M:10"], ["B", "-"]], f"a mirror of port 2 and a VLAN, not saved: a frame for B, and one in the VLAN, before a restart and after it {got}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
@@ -447,6 +472,7 @@ def main():
         conversations(b)
         loop_probes(b)
         as_the_chip(b, [("the mirror off again", ["mirror off"], {})], CHIP)
+        after_a_restart(b)
     finally:
         b.stop()
     print("test_mirror: " + ("ALL PASS" if not failures else f"{failures} FAILED"))

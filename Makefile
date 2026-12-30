@@ -46,8 +46,8 @@ unit:
 # firmware says of a port's link and what its speed setting does to it, when
 # an SFP cage's port has one, how many addresses a port has learned, a long
 # line typed at the console, crafted TCP packets that once hung the firmware or
-# had it read past its memory, a saved MAC with ARP arriving at the boot, and
-# control mode's holds on the boot image
+# had it read past its memory, a saved MAC with ARP arriving at the boot, what
+# a restart forgets, and control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \
@@ -57,6 +57,7 @@ core: need-image unit
 		"fw/test_learned.py $(FW_IMAGE) $(FWB)" "fw/test_typing.py $(FW_IMAGE) $(FWB)" \
 		"net/test_uip_hardening.py $(FW_IMAGE) $(FWB)" "net/test_cve_2020_17437.py $(FW_IMAGE) $(FWB)" \
 		"net/test_tcp_data_offset.py $(FW_IMAGE) $(FWB)" "net/test_mac_boot.py $(FW_IMAGE) $(FWB)" \
+		"fw/test_unsaved.py $(FW_IMAGE) $(FWB)" \
 		$(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
