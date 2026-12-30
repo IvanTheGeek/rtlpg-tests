@@ -81,7 +81,7 @@ def main():
         check(until(lambda: link("b", 4) == "up") and until(lambda: reaches("h3")), "on again: b sees it back, and h1 reaches h3")
 
         net.link("a.4", False)
-        until(lambda: link("a", 4) == "down")
+        until(lambda: link("a", 4) == link("b", 4) == "down")		# b may hear of it later than a
         fw["a"].config("port 4 off", "port 2 off")		# port 2 goes along, and shows when that is done
         until(lambda: carrier("h2") == "0" and link("a", 2) == "down")
         fw["a"].config("port 4 auto", "port 2 auto")
