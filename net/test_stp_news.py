@@ -4,15 +4,16 @@
     net/test_stp_news.py IMAGE [--rtlsim build/rtlsim]
 
 One switch with spanning tree on. It sends a BPDU every 10 seconds, the longest there is. Host h1, on front port 1, speaks for a
-bridge on the way to the root, and h2, on front port 2, hears what the switch says.
+bridge on the way to the root, which says it again when the switch says something worse. h2, on front port 2, hears what the switch
+says.
 - The way to the root gets longer, and shorter. There is a better root. The switch gets a better priority than that, so it is
   the root itself, and then its old one back. h1's cable is pulled. By the standard (IEEE 802.1D-2004) the switch says each of
   these at once. RTLPlayground's firmware of 2026-12-29 says it with its next regular BPDU. In a ring the others go by the
   old news until then.
 - The same news again isn't passed on, and with nothing new the regular BPDUs go on.
-- With `stp txhold 1` a port may send one BPDU a second: 40 proposals get no more answers than that. Then h1 makes another one, and
-  the next as soon as it has its answer. The answer to that one, and its news for h2, come in the next second. With that
-  firmware both wait for the next regular BPDU.
+- With `stp txhold 1` a port may send one BPDU a second: 40 proposals, each with a shorter way, get no more answers than that.
+  Then h1 makes another one, and the next as soon as it has its answer. The answer to that one, and its news for h2, come in the
+  next second. With that firmware both wait for the next regular BPDU.
 The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 5 seconds.
 Needs sudo; skipped without it.
 """
@@ -28,7 +29,7 @@ from waits import until
 failures = 0
 SWITCH, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24"}
 ROOT, BETTER, BRIDGE = "400002eeeeee0000", "200002eeeeee0002", "600002eeeeee0001"	# a priority and an address each
-PROPOSAL, AGREEMENT = 0x02, 0x40		# in a BPDU's flags
+PROPOSAL, AGREEMENT, DESIGNATED = 0x02, 0x40, 0x0c	# in a BPDU's flags; the last is what a port says that isn't on the way to the root
 HELLO, SOON = 10, 5				# seconds
 SPARE = 7			# BPDUs: 6 are left from before the limit, and the last second has only begun
 # in a host's namespace: a line in is a frame to send. A line out for each BPDU that comes: when, its flags, root and cost
@@ -62,16 +63,19 @@ class Host:
         self.p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", lab.host_ns(front), sys.executable, "-c", WIRE],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.p.stdout.readline()
-        self.heard = []		# when, flags, root, cost
+        self.heard, self.word = [], None		# when, flags, root, cost; and what it said last
         threading.Thread(target=self.hear, daemon=True).start()
 
     def hear(self):
         for line in self.p.stdout:
             when, flags, root, cost = line.split()
             self.heard.append((float(when), int(flags), root, int(cost)))
+            if self.word and int(flags) & DESIGNATED == DESIGNATED and (root, int(cost)) > self.word[:2]:
+                self.says(*self.word)
 
     def says(self, root, cost, flags=0):
         """A BPDU of a bridge that is so far from that root. It counts for 30 s"""
+        self.word = root, cost, flags
         b = "424203" "0000" "02" "02" f"{0x3c | flags:02x}{root}{cost:08x}{BRIDGE}" "8001" "0000" "1600" "0a00" "0f00" "00"
         print(f"0180c2000000{BRIDGE[4:]}{len(b) // 2:04x}{b}".ljust(120, "0"), file=self.p.stdin, flush=True)
 
@@ -134,20 +138,20 @@ def main():
 
         fw.config("stp txhold 1")
         since, begun = len(h1.heard), time.monotonic()
-        for cost in range(1000, 1040):
+        for cost in range(49, 9, -1):
             h1.says(BETTER, cost, PROPOSAL)
             time.sleep(0.1)
-        last = until(lambda: h1.hears(BETTER, port + 1039, AGREEMENT, since))
+        last = until(lambda: h1.hears(BETTER, port + 10, AGREEMENT, since))
         got, seconds = len(h1.heard) - since, time.monotonic() - begun
         check(last and got <= seconds + SPARE, f"one BPDU a second: 40 proposals within {seconds:.1f} s get {got} answers")
         answers, told = [], []
-        for cost in 2000, 3000:
+        for cost in 8, 4:
             h1.says(BETTER, cost, PROPOSAL)
             until(lambda: h1.hears(BETTER, port + cost, AGREEMENT))
             begun = time.monotonic()
-            h1.says(BETTER, cost + 1, PROPOSAL)
+            h1.says(BETTER, cost - 1, PROPOSAL)
             for host, flags, took in (h1, AGREEMENT, answers), (h2, 0, told):
-                when = until(lambda: host.hears(BETTER, port + cost + 1, flags))
+                when = until(lambda: host.hears(BETTER, port + cost - 1, flags))
                 took.append(when - begun if when else 60)
         text = [" and ".join(f"{t:.1f}" for t in took) for took in (answers, told)]
         check(max(answers) < SOON, f"a second proposal within a second gets its answer after {text[0]} s")
