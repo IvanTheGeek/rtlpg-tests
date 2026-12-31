@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""test_stp_news.py - a switch passes spanning tree's news on at once, and what it may not say yet in the next second.
+"""test_stp_news.py - a switch passes spanning tree's news on at once, what it may not say yet in the next second, and old news
+not at all.
 
     net/test_stp_news.py IMAGE [--rtlsim build/rtlsim]
 
@@ -14,6 +15,11 @@ says.
 - With `stp txhold 1` a port may send one BPDU a second: 40 proposals, each with a shorter way, get no more answers than that.
   Then h1 makes another one, and the next as soon as it has its answer. The answer to that one, and its news for h2, come in the
   next second. With that firmware both wait for the next regular BPDU.
+- h1 says once that its way got longer, and nothing more until it is asked. This may be old news, of a root that is gone, on its way
+  round a ring. So the switch asks first: it says that it is the root itself, and h2 hears of the longer way when h1 has said it
+  again. RTLPlayground's firmware of 2026-12-29 passes it on without that.
+- h2 has a better root, and a moment later no more. What h1 said before is void by then, by the standard, since the switch had
+  better news for h1. So the switch asks h1 again. That firmware goes by it for as long as a BPDU counts, 30 seconds here.
 The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 5 seconds.
 Needs sudo; skipped without it.
 """
@@ -28,7 +34,8 @@ from waits import until
 
 failures = 0
 SWITCH, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24"}
-ROOT, BETTER, BRIDGE = "400002eeeeee0000", "200002eeeeee0002", "600002eeeeee0001"	# a priority and an address each
+ROOT, BETTER, BEST = "400002eeeeee0000", "200002eeeeee0002", "000002eeeeee0003"	# a priority and an address each
+BRIDGE = {"1": "600002eeeeee0001", "2": "900002eeeeee0004"}		# the hosts' own
 PROPOSAL, AGREEMENT, DESIGNATED = 0x02, 0x40, 0x0c	# in a BPDU's flags; the last is what a port says that isn't on the way to the root
 HELLO, SOON = 10, 5				# seconds
 SPARE = 7			# BPDUs: 6 are left from before the limit, and the last second has only begun
@@ -63,7 +70,7 @@ class Host:
         self.p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", lab.host_ns(front), sys.executable, "-c", WIRE],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.p.stdout.readline()
-        self.heard, self.word = [], None		# when, flags, root, cost; and what it said last
+        self.bridge, self.heard, self.word = BRIDGE[front], [], None		# heard: when, flags, root, cost. word: what it said last
         threading.Thread(target=self.hear, daemon=True).start()
 
     def hear(self):
@@ -76,8 +83,8 @@ class Host:
     def says(self, root, cost, flags=0):
         """A BPDU of a bridge that is so far from that root. It counts for 30 s"""
         self.word = root, cost, flags
-        b = "424203" "0000" "02" "02" f"{0x3c | flags:02x}{root}{cost:08x}{BRIDGE}" "8001" "0000" "1600" "0a00" "0f00" "00"
-        print(f"0180c2000000{BRIDGE[4:]}{len(b) // 2:04x}{b}".ljust(120, "0"), file=self.p.stdin, flush=True)
+        b = "424203" "0000" "02" "02" f"{0x3c | flags:02x}{root}{cost:08x}{self.bridge}" "8001" "0000" "1600" "0a00" "0f00" "00"
+        print(f"0180c2000000{self.bridge[4:]}{len(b) // 2:04x}{b}".ljust(120, "0"), file=self.p.stdin, flush=True)
 
     def hears(self, root, cost, flags=0, since=0):
         """When it has heard a BPDU with these after its first `since`, or None"""
@@ -135,6 +142,29 @@ def main():
         news("a better root", lambda: h1.says(BETTER, 50), BETTER, port + 50)
         news("the switch has the best priority", lambda: fw.config("stp prio 0"), "0000" + mac, 0)
         news("it has its old one back", lambda: fw.config("stp prio 8"), BETTER, port + 50)
+
+        def asks_first(what, change, cost):
+            """Whether the switch passes on what h1 says of the root, or said, only when it has asked and h1 has said it again"""
+            h1.word, since, before = None, len(h2.heard), len(h1.heard)
+            change()
+            asked = until(lambda: h1.hears("8000" + mac, 0, DESIGNATED, before))
+            again = time.monotonic()
+            h1.says(BETTER, cost)
+            when = until(lambda: h2.hears(BETTER, port + cost, 0, since))
+            check(asked and when and when > again, f"{what}: the switch " + ("asks h1" if asked else "doesn't ask h1") + ", and h2 hears of the way " +
+                  ("never" if not when else "when h1 has said it again" if when > again else "before h1 has said it again"))
+
+        def longer():
+            h1.says(BETTER, 100000)
+            h1.word = None		# no answer by itself
+
+        def better_for_a_moment():
+            h2.says(BEST, 10)
+            until(lambda: h1.hears(BEST, port + 10))
+            h2.says(h2.bridge, 0)
+        asks_first("the way gets longer", longer, 100000)
+        news("a shorter one again", lambda: h1.says(BETTER, 50), BETTER, port + 50)
+        asks_first("h2 had a better root for a moment", better_for_a_moment, 50)
 
         fw.config("stp txhold 1")
         since, begun = len(h1.heard), time.monotonic()

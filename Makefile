@@ -63,9 +63,10 @@ core: need-image unit
 		$(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap and
-# over OVS, switching, 2,000 hosts at once, spanning tree's port states and how
-# soon it passes its news on, a cable that moves to another port, two switches
-# cabled, with one cable or with a spare one, IGMP snooping against silicon,
+# over OVS, switching, 2,000 hosts at once, spanning tree's port states, how
+# soon it passes its news on and that it asks before it passes old news on, a
+# cable that moves to another port, two switches cabled, with one cable or with
+# a spare one, IGMP snooping against silicon,
 # loop detection, on one switch and on two neighbours, frames for the neighbour
 # alone (BPDUs, LLDP, LACP), link aggregation, a port switched off, an SFP cage
 # that the firmware has off, a port down at its own end alone, the port counters
