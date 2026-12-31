@@ -36,10 +36,12 @@ SWITCH, IP = "192.168.2.2", {"h1": "192.168.2.11", "h2": "192.168.2.12", "h3": "
 SOCKET = "import socket, sys; s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0x300); s.bind(('eth0', 0)); "
 SEND = SOCKET + "s.send(bytes.fromhex('0180c2000000 020000000b01 0026 424203') + sys.argv[1].encode() * 43)"
 LISTEN = SOCKET + '''s.settimeout(60); print("ready", flush=True); seen = ""
-while "." not in seen:
+while seen.count(".") < 2:
     f = s.recv(2000)
-    seen += chr(f[17]) if f[:6].hex() == "0180c2000000" else ""
-print(seen)'''
+    if f[:6].hex() == "0180c2000000":
+        seen += chr(f[17])
+        if f[17] == 46:
+            print(seen, flush=True)'''
 
 
 def check(cond, msg):
@@ -70,13 +72,18 @@ def main():
         return sudo("ip", "netns", "exec", lab.host_ns(front[one]), "ping", "-c", "2", "-i", "0.2", "-W", "1", IP[other], check=False).returncode == 0
 
     def bpdus(one, other):
-        """What h3 gets of three spanning tree frames from one host, and a last one from another"""
+        """What h3 gets of three spanning tree frames from one host, sorted. All have come, once a last one from another host has, and
+        another that was sent after that: Open vSwitch takes port after port, so the first can overtake them"""
+        settled(lab, lab.host_ns(front["h3"]), SWITCH)
         cmd = lambda h, *c: ["ip", "netns", "exec", lab.host_ns(front[h]), sys.executable, "-c", *c]
         with subprocess.Popen(["sudo", "-n", *cmd("h3", LISTEN)], stdout=subprocess.PIPE, text=True) as p:
             p.stdout.readline()
-            for h, what in (one, "x"), (one, "x"), (one, "x"), (other, "."):
-                sudo(*cmd(h, SEND, what))
-            return p.stdout.readline().strip()
+            for _ in range(3):
+                sudo(*cmd(one, SEND, "x"))
+            for _ in range(2):
+                sudo(*cmd(other, SEND, "."))
+                seen = p.stdout.readline().strip()
+            return "".join(sorted(seen))
 
     def carrier(host):
         """Whether the host's own port has a link"""
@@ -107,12 +114,12 @@ def main():
             check(ok and got == (True, False, False, True, True, "down"),
                   f"{what}: the firmware has the port of {host} down, {host} has its link, and doesn't reach h3, nor h3 {host}; {other} reaches h3 {got}")
             got = bpdus(host, other)
-            check(got == ".", f"... nor do three spanning tree frames from {host}; one from {other} does {got!r}")
+            check(got == "..", f"... nor do three spanning tree frames from {host}; two from {other} do {got!r}")
             fw.send(f"regset {register:04x} {up:08x}")
             ok = until(lambda: link(host)[0] == "up")
             ok = ok and until(lambda: reaches(host, "h3") and reaches("h3", host))
             got = bpdus(host, other)
-            check(ok and got == "xxx.", f"... and back: as before, and h3 gets spanning tree's frames from there, too {got!r}")
+            check(ok and got == "..xxx", f"... and back: as before {ok}, and h3 gets spanning tree's frames from there, too {got!r}")
         was = int(re.search(r"VAL: 0x([0-9a-f]{8})", fw.send(f"regget {SDS_MODES:04x}"))[1], 16)
         side("h2", SDS_MODES, was | 0x1f << 5, was, "the cage's SerDes off")
         side("h1", MAC_FORCE + 4 * phys["h1"], 0x195, 0x194, "the MAC of port 1 forced down")
