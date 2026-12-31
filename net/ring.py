@@ -1,4 +1,4 @@
-"""ring.py - three switches in a ring, for net/test_ring.py.
+"""ring.py - three switches in a ring, for net/test_ring.py and net/test_ring_root.py.
 
 Switches a, b and c (tools/rtlswitch.py Net), a cable between each two of them, and a host on each one's front port 4, that sends a
 broadcast every 20 ms. An ear at each cable hears spanning tree's BPDUs, in both directions.
@@ -12,7 +12,7 @@ import fwcli
 from console import PROMPT, boot_mac
 from waits import until
 
-IP = {"a": "192.168.2.2", "b": "192.168.2.3", "c": "192.168.2.4",
+IP = {"a": "192.168.2.2", "b": "192.168.2.3", "c": "192.168.2.4", "d": "192.168.2.5",
       "h1": "192.168.2.11", "h2": "192.168.2.12", "h3": "192.168.2.13"}
 HOSTS = {"h1": "a", "h2": "b", "h3": "c"}
 NO = {h: i for i, h in enumerate(HOSTS, 1)}	# a host's number, in its frames
@@ -113,8 +113,10 @@ class Host(There):
 
 
 class Ring:
-    def __init__(self, image, rtlsim):
-        self.net = Net(image, {"switches": {"a": {}, "b": {}, "c": {}}, "links": [list(c) for c in CABLES.values()],
+    def __init__(self, image, rtlsim, more=()):
+        """more: cables from the ring to further switches, each by its two ends"""
+        cables = [*CABLES.values(), *more]
+        self.net = Net(image, {"switches": {end[0]: {} for c in cables for end in sorted(c)}, "links": [list(c) for c in cables],
                                "hosts": {h: {"port": f"{sw}.4", "ip": IP[h] + "/24"} for h, sw in HOSTS.items()}},
                        rtlsim, prefix=f"g{os.getpid() % 10000}", stderr=open(os.devnull, "w"))
         self.fw, self.ears, self.hosts, self.mac = {}, {}, {}, {}
@@ -181,6 +183,23 @@ class Ring:
         allows for a few"""
         back = self.back(since)
         return max(back.values()) <= few, f"no loop: broadcasts that came back to their sender: {', '.join(f'{n} to {h}' for h, n in back.items())}"
+
+    def longest(self, since):
+        """The longest that a host did without another one's broadcasts since then, in seconds, and who without whose"""
+        gaps = {}
+        for (h, to), times in self.times(since).items():
+            row = gaps[f"{to} without {h}"] = 0
+            for n in times:
+                row = 0 if n else row + 1
+                gaps[f"{to} without {h}"] = max(gaps[f"{to} without {h}"], row * PACE)
+        who = max(gaps, key=gaps.get)
+        return gaps[who], who
+
+    def odd(self):
+        """Who gets another host's broadcasts of the next moment less or more than once, and how often"""
+        now = self.now()
+        until(lambda: min(n - now[h] for h, n in self.now().items()) > 20)
+        return {f"{h} to {to}": sorted(set(n)) for (h, to), n in self.times(now).items() if set(n) != {1}}
 
     def lookup(self, h, to):
         """For a way that doesn't work: at which port each switch has the one at its end"""
