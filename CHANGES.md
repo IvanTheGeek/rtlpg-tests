@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first twenty-five fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first twenty-six fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -21,6 +21,7 @@ the simulator's `main`, which is what they are for.
 | `fw/test_port_speed.py`: a port's speed and duplex setting changes its link, and the firmware lists what the other end offers; `net/test_port_off.py`: a port set to a speed that the other end doesn't have is down at both ends | `port-speed` | |
 | `fw/test_sfp_port.py`, `net/test_cages.py`: an SFP cage's port has a link once the firmware has set its module up, and is down at both ends while its SerDes is off; `fw/test_boot.py` no longer wants it up before that. And `vm/test_vm.py`: a cage of the switch VM's that has a network card gets a module | `sfp-link`, on top of `port-speed` and `waits` | |
 | `fw/test_sfp_port.py`, `net/test_cages.py`: ... and only at a speed that the cable's other end has, for a module of each speed and each speed that a port can be set to by hand | `sfp-speed`, on top of `sfp-link` | |
+| `net/test_one_end_down.py`: a host behind a copper module, or on a port whose MAC the firmware forces down, keeps its link while the switch's port is down, and gets nothing through | `one-end-down`, on top of `sfp-speed` | |
 | `fw/test_unsaved.py`: a restart forgets settings that nobody saved, and brings back those that were. And `net/test_mirror.py` has a restart, after which a mirror that nobody saved copies nothing | `restart` | |
 | `net/test_counters.py`: the firmware's port counters, to the frame and the byte as the hosts have them | `port-counters` | |
 | `net/test_link_down.py`: the switch forgets the addresses of a port whose cable is pulled, so that a computer that moves is reached, even one that sends a single frame as it comes up | `link-down` | |
