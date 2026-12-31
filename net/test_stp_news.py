@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""test_stp_news.py - a switch passes spanning tree's news on at once, and what it may not say yet in the next second.
+
+    net/test_stp_news.py IMAGE [--rtlsim build/rtlsim]
+
+One switch with spanning tree on. It sends a BPDU every 10 seconds, the longest there is. Host h1, on front port 1, speaks for a
+bridge on the way to the root, and h2, on front port 2, hears what the switch says.
+- The way to the root gets longer, and shorter. There is a better root. The switch gets a better priority than that, so it is
+  the root itself, and then its old one back. h1's cable is pulled. By the standard (IEEE 802.1D-2004) the switch says each of
+  these at once. RTLPlayground's firmware of 2026-12-29 says it with its next regular BPDU. In a ring the others go by the
+  old news until then.
+- The same news again isn't passed on, and with nothing new the regular BPDUs go on.
+- With `stp txhold 1` a port may send one BPDU a second: 40 proposals get no more answers than that. Then h1 makes another one, and
+  the next as soon as it has its answer. The answer to that one, and its news for h2, come in the next second. With that
+  firmware both wait for the next regular BPDU.
+The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 5 seconds.
+Needs sudo; skipped without it.
+"""
+import argparse, os, subprocess, sys, threading, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
+import paths
+sys.path.insert(0, os.path.join(paths.OVS, "tools"))
+from rtlswitch import Lab
+import fwcli
+from console import PROMPT, boot_mac
+from waits import until
+
+failures = 0
+SWITCH, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24"}
+ROOT, BETTER, BRIDGE = "400002eeeeee0000", "200002eeeeee0002", "600002eeeeee0001"	# a priority and an address each
+PROPOSAL, AGREEMENT = 0x02, 0x40		# in a BPDU's flags
+HELLO, SOON = 10, 5				# seconds
+SPARE = 7			# BPDUs: 6 are left from before the limit, and the last second has only begun
+# in a host's namespace: a line in is a frame to send. A line out for each BPDU that comes: when, its flags, root and cost
+WIRE = """
+import socket, sys, threading, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+s.bind(("eth0", 3))
+def hear():
+    while True:
+        try:
+            f, a = s.recvfrom(2048)
+        except OSError:		# the cable is out
+            return
+        if a[2] != socket.PACKET_OUTGOING and f[:6].hex() == "0180c2000000":
+            print(time.monotonic(), f[21], f[22:30].hex(), int.from_bytes(f[30:34], "big"), flush=True)
+threading.Thread(target=hear, daemon=True).start()
+print("ready", flush=True)
+for line in sys.stdin:
+    s.send(bytes.fromhex(line))
+"""
+
+
+def check(cond, msg):
+    global failures
+    print(("PASS  " if cond else "FAIL  ") + msg)
+    failures += not cond
+
+
+class Host:
+    def __init__(self, lab, front):
+        self.p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", lab.host_ns(front), sys.executable, "-c", WIRE],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.p.stdout.readline()
+        self.heard = []		# when, flags, root, cost
+        threading.Thread(target=self.hear, daemon=True).start()
+
+    def hear(self):
+        for line in self.p.stdout:
+            when, flags, root, cost = line.split()
+            self.heard.append((float(when), int(flags), root, int(cost)))
+
+    def says(self, root, cost, flags=0):
+        """A BPDU of a bridge that is so far from that root. It counts for 30 s"""
+        b = "424203" "0000" "02" "02" f"{0x3c | flags:02x}{root}{cost:08x}{BRIDGE}" "8001" "0000" "1600" "0a00" "0f00" "00"
+        print(f"0180c2000000{BRIDGE[4:]}{len(b) // 2:04x}{b}".ljust(120, "0"), file=self.p.stdin, flush=True)
+
+    def hears(self, root, cost, flags=0, since=0):
+        """When it has heard a BPDU with these after its first `since`, or None"""
+        return next((when for when, f, r, c in self.heard[since:] if (r, c) == (root, cost) and f & flags == flags), None)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("image")
+    ap.add_argument("--rtlsim", default=paths.RTLSIM)
+    a = ap.parse_args()
+    if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
+        print("stp_news: no passwordless sudo, skipped")
+        return 0
+    lab = Lab(a.image, name=f"w{os.getpid() % 100000}", hosts=HOSTS, rtlsim=a.rtlsim, console=True, stderr=open(os.devnull, "w"))
+    hosts = {}
+
+    def news(what, change, root, cost):
+        """How soon h2 hears of a change"""
+        since, begun = len(hosts["2"].heard), time.monotonic()
+        change()
+        when = until(lambda: hosts["2"].hears(root, cost, 0, since))
+        check(when and when - begun < SOON, f"{what}: h2 hears of it " + (f"after {when - begun:.1f} s" if when else "never"))
+
+    try:
+        lab.start(attach=False)
+        if not lab.console.expect(PROMPT, 60):
+            raise RuntimeError("no prompt")
+        fw, mac = fwcli.FwCli(fwcli.console_sender(lab.console)), boot_mac(lab.console).replace(":", "")
+        fw.config(f"ip {SWITCH}", "stp maxage 22", f"stp hello {HELLO}", "stp on")
+        lab.attach()
+        hosts.update({f: Host(lab, f) for f in HOSTS})
+        h1, h2 = hosts["1"], hosts["2"]
+
+        def passed_on():
+            h1.says(ROOT, 0)
+            time.sleep(1)		# one a second
+            return any(root == ROOT for _, _, root, _ in h2.heard)
+        check(until(passed_on), "the switch takes h1 for a bridge on the way to the root, and says so to h2")
+        if failures:
+            return 1
+        since = len(h2.heard)
+        until(lambda: len(h2.heard) > since + 1)
+        regular = [when for when, *_ in h2.heard[since:]]
+        apart = regular[1] - regular[0] if len(regular) > 1 else 0
+        check(apart > SOON, f"with nothing new, h2 hears the switch again after {apart:.1f} s" if apart else "with nothing new, h2 hears the switch no more")
+        port = h2.heard[-1][3]		# what the way through port 1 costs
+        news("a longer way to the root", lambda: h1.says(ROOT, 100000), ROOT, port + 100000)
+        for _ in range(3):
+            h1.says(ROOT, 100000)
+            time.sleep(0.2)		# a few turns of the firmware's
+        news("a shorter one", lambda: h1.says(ROOT, 50), ROOT, port + 50)
+        same = sum((root, cost) == (ROOT, port + 100000) for _, _, root, cost in h2.heard)
+        check(same <= 2, f"h1 said the longer way three times more: h2 heard it {same} times, the switch's regular BPDU among them if it was due")
+        news("a better root", lambda: h1.says(BETTER, 50), BETTER, port + 50)
+        news("the switch has the best priority", lambda: fw.config("stp prio 0"), "0000" + mac, 0)
+        news("it has its old one back", lambda: fw.config("stp prio 8"), BETTER, port + 50)
+
+        fw.config("stp txhold 1")
+        since, begun = len(h1.heard), time.monotonic()
+        for cost in range(1000, 1040):
+            h1.says(BETTER, cost, PROPOSAL)
+            time.sleep(0.1)
+        last = until(lambda: h1.hears(BETTER, port + 1039, AGREEMENT, since))
+        got, seconds = len(h1.heard) - since, time.monotonic() - begun
+        check(last and got <= seconds + SPARE, f"one BPDU a second: 40 proposals within {seconds:.1f} s get {got} answers")
+        answers, told = [], []
+        for cost in 2000, 3000:
+            h1.says(BETTER, cost, PROPOSAL)
+            until(lambda: h1.hears(BETTER, port + cost, AGREEMENT))
+            begun = time.monotonic()
+            h1.says(BETTER, cost + 1, PROPOSAL)
+            for host, flags, took in (h1, AGREEMENT, answers), (h2, 0, told):
+                when = until(lambda: host.hears(BETTER, port + cost + 1, flags))
+                took.append(when - begun if when else 60)
+        text = [" and ".join(f"{t:.1f}" for t in took) for took in (answers, told)]
+        check(max(answers) < SOON, f"a second proposal within a second gets its answer after {text[0]} s")
+        check(max(told) < SOON, f"... and h2 hears its news after {text[1]} s")
+        fw.config("stp txhold 6")
+        pull = ["sudo", "-n", "ip", "netns", "exec", lab.host_ns("1"), "ip", "link", "set", "eth0", "down"]
+        news("h1's cable is pulled", lambda: subprocess.run(pull, check=True), "8000" + mac, 0)
+    finally:
+        lab.stop()
+    print("test_stp_news: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
