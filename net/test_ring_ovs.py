@@ -11,7 +11,7 @@ times the cable to d is pulled, and plugged in again once all is quiet.
 - Then each broadcast gets to each other host once.
 The news that the root is gone goes round the ring, and so does old news that it is there. Such a bridge now and then passes old news
 on, and agrees to worse news while its other port is open. So the firmware has to know old news from new. RTLPlayground's of
-2026-12-29 has a loop of 6 to 12 seconds in place b, nearly each time. In b and c it has none, since a port that was the way to the
+2026-12-29 has a loop of 7 to 25 seconds in place b, nearly each time. In b and c it has none, since a port that was the way to the
 root a moment ago stays shut for 15 seconds there. One that opens it sooner and does nothing else has a loop in half of the tries.
 Needs sudo; skipped without it.
 """
