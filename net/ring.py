@@ -1,9 +1,10 @@
 """ring.py - three switches in a ring, for the tests net/test_ring*.py.
 
 Switches a, b and c (tools/rtlswitch.py Net), a cable between each two of them, and a host on each one's front port 4, that sends a
-broadcast every 20 ms. An ear at each cable hears spanning tree's BPDUs, in both directions.
+broadcast every 20 ms. An ear at each cable hears spanning tree's BPDUs, in both directions. In the place of a switch there can be a
+bridge of Open vSwitch with a rapid spanning tree of its own, as a switch of another maker.
 """
-import collections, os, re, subprocess, sys, threading, time
+import collections, functools, os, re, subprocess, sys, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
@@ -112,10 +113,21 @@ class Host(There):
         return int(sent)
 
 
+def own_tree(lab, prio, mac):
+    """In the place of a simulated switch, its bridge alone, with Open vSwitch's own rapid spanning tree. A cable costs what it does for the
+    firmware at 1G"""
+    lab.console.close()
+    args = ["set", "bridge", lab.name, "fail_mode=standalone", "rstp_enable=true", f"other_config:rstp-priority={prio << 12}", f"other_config:hwaddr={mac}"]
+    for no, port in enumerate(lab.ovs.vsctl("list-ports", lab.name).split(), 1):
+        args += ["--", "set", "port", port, "other_config:rstp-path-cost=20000", f"other_config:rstp-port-num={no}"]
+    lab.ovs.vsctl(*args)
+
+
 class Ring:
-    def __init__(self, image, rtlsim, more=()):
-        """more: cables from the ring to further switches, each by its two ends"""
-        cables = [*CABLES.values(), *more]
+    def __init__(self, image, rtlsim, more=(), bridges=None):
+        """more: cables from the ring to further switches, each by its two ends. bridges: the places where there is a bridge with a spanning
+        tree of its own, and its priority, from 0 to 15 as the firmware has it"""
+        cables, self.bridges = [*CABLES.values(), *more], bridges or {}
         self.net = Net(image, {"switches": {end[0]: {} for c in cables for end in sorted(c)}, "links": [list(c) for c in cables],
                                "hosts": {h: {"port": f"{sw}.4", "ip": IP[h] + "/24"} for h, sw in HOSTS.items()}},
                        rtlsim, prefix=f"g{os.getpid() % 10000}", stderr=open(os.devnull, "w"))
@@ -125,10 +137,13 @@ class Ring:
     def start(self, settings):
         """settings: types the switches' lines, before the cables carry anything: never a loop"""
         def after_boot(net):
-            self.fw = {sw: fwcli.FwCli(fwcli.console_sender(lab.console)) for sw, lab in net.labs.items()}
+            self.fw = {sw: fwcli.FwCli(fwcli.console_sender(lab.console)) for sw, lab in net.labs.items() if sw not in self.bridges}
+            for no, (sw, prio) in enumerate(self.bridges.items(), 1):
+                self.mac[sw] = f"02:00:00:00:01:{no:02x}"
+                net.labs[sw].attach = functools.partial(own_tree, net.labs[sw], prio, self.mac[sw])
             settings()
         self.net.start(ready=PROMPT, after_boot=after_boot)
-        self.mac = {sw: boot_mac(lab.console) for sw, lab in self.net.labs.items()}
+        self.mac.update({sw: boot_mac(self.net.labs[sw].console) for sw in self.fw})
         self.mac.update({h: re.search(r"link/ether ([0-9a-f:]+)", self.net.sh(h, "ip", "link", "show", "eth0").stdout)[1] for h in HOSTS})
         for h in HOSTS:		# nobody has to ask for an address: a host is silent but for its answers
             for to in self.mac:
@@ -143,9 +158,9 @@ class Ring:
         self.net.stop()
 
     def states(self):
-        """The state of each end of the cables that are in, and of the hosts' ports"""
-        v = {sw: int(re.search(r"VAL: 0x([0-9a-f]+)", self.fw[sw].cmd("regget 5310"))[1], 16) for sw in "abc"}
-        return {e: v[e[0]] >> 2 * PHYS[e[2]] & 3 for e in ["a.4", "b.4", "c.4"] + [e for c in CABLES if c not in self.out for e in CABLES[c]]}
+        """The state of each end of the cables that are in, and of the hosts' ports, at the simulated switches"""
+        v = {sw: int(re.search(r"VAL: 0x([0-9a-f]+)", self.fw[sw].cmd("regget 5310"))[1], 16) for sw in "abc" if sw in self.fw}
+        return {e: v[e[0]] >> 2 * PHYS[e[2]] & 3 for e in ["a.4", "b.4", "c.4"] + [e for c in CABLES if c not in self.out for e in CABLES[c]] if e[0] in v}
 
     def pairs(self):
         """The hosts and switches that a cable still joins: from a host, to all that it has to reach"""

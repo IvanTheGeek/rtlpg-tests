@@ -50,7 +50,7 @@ that an update is safe on a real switch. The bench is the last gate.
 |---|---|
 | `lib/` | `paths.py` (where ovs-rtlpg and RTLPlayground are), `console.py` (what the firmware's console looks like: prompt, address, MAC, the switch-init write), `fwcli.py` (the two CLIs), `waits.py` (waiting for a thing to happen, not for a time; `test_waits.py` is its own test) |
 | `fw/` | the boot against silicon, LACP, the NIC ring, the console ring, control mode's holds |
-| `net/` | Linux against the firmware: TCP/IP, switching, topologies, three switches in a row and in a ring with spanning tree (cables that fail, a root that is gone, a start with the cables in), IGMP, loop detection, uIP hardening, web update; `hardware/` the same probes for a real switch |
+| `net/` | Linux against the firmware: TCP/IP, switching, topologies, three switches in a row and in a ring with spanning tree (cables that fail, a root that is gone, also with bridges of Open vSwitch in the ring, a start with the cables in), IGMP, loop detection, uIP hardening, web update; `hardware/` the same probes for a real switch |
 | `fabric/` | the flows the firmware's configurations compile to, against goldens |
 | `flash/` | installs, power cuts, the loader, standard to compact, PoE |
 | `oldnew/` | the old-vs-new harness and its translation table |
