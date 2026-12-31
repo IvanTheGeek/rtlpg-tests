@@ -5,24 +5,32 @@
 
 The chip reaches a module by a SerDes, and the firmware gives that the mode for
 the module (SDS_MODES, 0x7b20; 0x1f is off). There is a cable in every cage from
-the start. For each cage in turn:
-- empty, its port has no link: some firmwares leave the SerDes on then;
-- a module in it: the port gets its link, and if its SerDes was off, that is
-  once the firmware has read the module: the console has the module's name first;
+the start, with 10G at its other end. For each cage in turn:
+- empty, its port has no link: some firmwares leave the SerDes on then, at 1G;
+- a 10G module in it: the port gets its link once the firmware has read the
+  module: the console has the module's name first;
 - the SerDes switched off by its register, as by a build that forgets it, or
   one for another board: the firmware sees the link go, and come back with
   the mode;
-- the port's speed set, and back to auto: a link after each;
-- the module pulled: no link.
+- the port's speed set to each that there is: a link at 10G, the other end's,
+  and none at the others, until the other end has that speed as well. So did an
+  RTL8372 with a DAC between two of its cages;
+- the module pulled: no link;
+- one for each speed, and a cable whose other end has the speed that the module
+  is made for: a link, at that speed. A firmware that takes a module for another
+  kind has none.
 The other cage's port stays as it is meanwhile.
 
 An image for another revision of a board, whose cages are wired otherwise,
 never finds the modules, and fails here: their SerDes stay off.
 """
-import argparse, json, os, re, subprocess, sys, tempfile
+import argparse, json, os, re, sys
 from test_port_status import Bench, PROMPT, fwcli, paths
+sys.path.insert(0, os.path.join(paths.OVS, "tools"))
+import mksfp
 
 SDS_MODES, OFF = "7b20", 0x1f
+SPEEDS = "100m", "1g", "2g5", "10g"
 SHIFT = {3: 0, 8: 5}		# physical port: its mode's place there
 failures = 0
 
@@ -33,14 +41,6 @@ def check(cond, msg):
     failures += not cond
 
 
-def module():
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "sfp.bin")
-        subprocess.run([sys.executable, os.path.join(paths.OVS, "tools/mksfp.py"), path], check=True)
-        with open(path, "rb") as f:
-            return f.read()
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
@@ -49,13 +49,15 @@ def main():
     a = ap.parse_args()
     ports = json.load(open(a.board or os.path.join(paths.OVS, "boards/swgt024_v2_0_unmanaged.json")))["ports"]	# rtlsim's default
     cages = {p["sfp"]["slot"]: (p["phys"], p["front"]) for p in ports if "sfp" in p}
-    eeprom = module()
     b = Bench(a.image, board=a.board, rtlsim=a.rtlsim)
 
     def links():
-        """{slot: what the firmware says of its port's link}"""
-        v = fw.read("stat")
-        return {s: v.get(f"state.port.{front}.link") for s, (_, front) in cages.items()}
+        """{slot: what the firmware says of its port: the link's speed, or "down"}"""
+        v, got = fw.read("stat"), {}
+        for s, (_, front) in cages.items():
+            link = v.get(f"state.port.{front}.link")
+            got[s] = v.get(f"state.port.{front}.speed") if link == "up" else link
+        return got
 
     def after(ms, *lines):
         """links(), after these lines and that time"""
@@ -84,24 +86,41 @@ def main():
         got = after(3000)
         check(got == none, f"a cable in every cage, and no module: no link {got}, SDS_MODES {modes():#x}")
         for s, (phys, front) in sorted(cages.items()):
-            up, off = {**none, s: "up"}, OFF << SHIFT[phys]
+            up, off = {**none, s: "10g"}, OFF << SHIFT[phys]
             was_off = modes() & off == off
             b.pending()		# what was printed until now
-            b.sfp(s, eeprom)
+            b.sfp(s, mksfp.eeprom("10g"))
             b.advance(b.now + 3_000_000)
             said, got = b.pending(), links()
             order = [m[0] for m in re.finditer(r"Module: RTLSIM|<new link: ", said)]
-            check(got == up and "<new link: " in order and (not was_off or order[0] == "Module: RTLSIM"),
-                  f"cage {s}, front port {front}, its SerDes {'off' if was_off else 'on'} while empty; a module: its port has a link"
-                  f"{', after the firmware has read the module' if was_off else ''} {got, order}")
+            check(got == up and "<new link: " in order and order[0] == "Module: RTLSIM",
+                  f"cage {s}, front port {front}, its SerDes {'off' if was_off else 'on'} while empty; a module: its port has a link, after the firmware "
+                  f"has read the module {got, order}")
             was = modes()
             got = after(500, f"regset {SDS_MODES} {was | off:08x}"), after(500, f"regset {SDS_MODES} {was:08x}")
             check(was & off != off and got == (none, up), f"its SerDes off: no link; on again, in mode {(was & off) >> SHIFT[phys]:#x}: a link {got}")
-            got = speed(s, "2g5"), speed(s, "auto")
-            check(got == (up, up) and modes() == was, f"its speed set to 2.5G, and back to auto: a link {got}, SDS_MODES as before {modes() == was}")
+            got = {}
+            for sp in SPEEDS:
+                b.link(phys, True, "10g")
+                here = speed(s, sp)[s]
+                b.link(phys, True, sp)
+                got[sp] = here, after(1000)[s]
+            b.link(phys, True, "10g")
+            back = speed(s, "auto")
+            check(got == {sp: ("10g" if sp == "10g" else "down", sp) for sp in SPEEDS} and back == up and modes() == was,
+                  f"its speed set, with 10G at the other end, and with the same there {got}; back to auto {back}, SDS_MODES as before {modes() == was}")
             b.sfp(s, None)
             got = after(3000)
             check(got == none, f"the module pulled: no link {got}, SDS_MODES {modes():#x}")
+            b.link(phys)
+            got = {}
+            for sp in SPEEDS:
+                b.sfp(s, mksfp.eeprom(sp))
+                got[sp] = after(3000)
+                b.sfp(s, None)
+                b.advance(b.now + 1_000_000)
+            check(got == {sp: {**none, s: sp} for sp in SPEEDS}, f"a module for each speed, and the same at the other end: a link at that speed {got}")
+            b.link(phys, True, "10g")
     finally:
         b.close()
     print("test_sfp_port: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
