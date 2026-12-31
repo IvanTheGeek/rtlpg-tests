@@ -66,14 +66,14 @@ core: need-image unit
 # over OVS, switching, 2,000 hosts at once, spanning tree's port states, how
 # soon it passes its news on and that it asks before it passes old news on, a
 # cable that moves to another port, two switches cabled, with one cable or with
-# a spare one, IGMP snooping against silicon,
-# loop detection, on one switch and on two neighbours, frames for the neighbour
-# alone (BPDUs, LLDP, LACP), link aggregation, a port switched off, an SFP cage
-# that the firmware has off, a port down at its own end alone, the port counters
-# against the hosts', rate limits and storm control, port mirroring, a setting
-# that loses no frame it doesn't concern, the random number in logins and DHCP,
-# and three switches, in a row and in a ring, also one that loses its root or
-# where spanning tree starts with the cables in
+# a spare one, IGMP snooping against silicon, loop detection, on one switch and
+# on two neighbours, frames for the neighbour alone (BPDUs, LLDP, LACP), link
+# aggregation, a port switched off, an SFP cage that the firmware has off, a
+# port down at its own end alone, the port counters against the hosts', rate
+# limits and storm control, port mirroring, a setting that loses no frame it
+# doesn't concern, the random number in logins and DHCP, and three switches, in
+# a row and in a ring, also one that loses its root, one with bridges of Open
+# vSwitch in it, or where spanning tree starts with the cables in
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_many_hosts.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" \
@@ -82,6 +82,7 @@ net: need-image
 		"net/test_loop.py $(FW_IMAGE)" "net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
 		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" "net/test_ring.py $(FW_IMAGE)" \
 		"net/test_ring_root.py $(FW_IMAGE)" "net/test_ring_start.py $(FW_IMAGE)" \
+		"net/test_ring_ovs.py $(FW_IMAGE)" "net/test_ring_ovs.py $(FW_IMAGE) --two" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
 		"net/test_cages.py $(FW_IMAGE)" "net/test_one_end_down.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
