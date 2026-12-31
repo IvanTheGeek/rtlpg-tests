@@ -18,7 +18,7 @@ Needs sudo; skipped without it.
 import argparse, os, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
-from ring import FEW, IP, Ring
+from ring import IP, Ring
 from waits import until
 
 failures = 0
@@ -61,7 +61,7 @@ def main():
         rest = until(lambda: quiet(root))
         check(rest, f"{what}: {root} is the root, " + (f"and all is quiet after {time.monotonic() - t:.1f} s" if rest else "but it doesn't come to rest"))
         if begun:
-            (still, text), (seconds, who) = ring.no_loop(begun, FEW), ring.longest(begun)
+            (still, text), (seconds, who) = ring.no_loop(begun), ring.longest(begun)
             check(still, "  " + text)
             check(seconds <= LONGEST, f"  nobody does without for long: {who} for {seconds:.1f} s")
         odd = ring.odd()
