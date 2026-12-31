@@ -12,7 +12,8 @@ Open vSwitch and a host's own program each stand still for longer than any
 pause now and then. [waits](lib/waits.py) has the helpers. A setting is in
 force once the switch has answered a ping that was sent after it (`settled()`).
 That a host doesn't get a frame is certain once it has got a later one of the
-same sender. A test tries a thing again only for a reason that it can see, such
+same sender. Open vSwitch takes port after port, so a later one of another
+sender can overtake it, but not one more, sent when that has come. A test tries a thing again only for a reason that it can see, such
 as an address that has aged out meanwhile by rtlsim's trace: without one, a
 second try hides a fault that comes only now and then.
 
