@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first twenty-nine fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first thirty fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -18,6 +18,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_three_switches.py`: three switches in a row with spanning tree on: whichever end is the root, the other one stays in reach | `three-switches` | |
 | `net/test_ring.py`: three switches in a ring with spanning tree on. It keeps one cable shut, and opens it when another one fails: no frame goes round, none comes twice, and everyone reaches everyone each time. The object-model firmware (`8f35283`), the compact one (`ac0a300`) and RTLPlayground's `main` (`7650269`) fail 3 to 5 of its 38 checks: a port that is shut for a change keeps the addresses that it learned, so that a switch looks for a silent host behind it, which the branch `crossbar-stp-clear-shut-ports` of [IvanTheGeek/firmware](https://github.com/IvanTheGeek/firmware) mends; and a port that was the way to the root a moment ago stays shut for up to 15 s though it is needed, which `crossbar-stp-old-root-port` mends | `ring`, on top of `three-switches` | |
 | `net/test_ring_root.py`: a ring of three switches loses its root, which is switched off, or gets a worse priority. No frame goes round meanwhile, nobody is cut off for more than 5 s, and the right end is shut in the end. The same three firmwares fail: the news of the old root goes round while every cable is open, and with it every broadcast, for 2 to 9 s. The branch `crossbar-stp-old-root-port` mends it. The ring itself is in `net/ring.py` now, for these tests | `ring-root`, on top of `ring` | |
+| `net/test_ring_start.py`: spanning tree starts anew at one switch of the ring, with the cables in and a BPDU every 10 s. The same three firmwares say nothing until it is their turn, and there is a loop of about 7 s, which the branch `crossbar-stp-first-message` mends | `ring-start`, on top of `ring-root` | |
 | `net/test_port_off.py`: a port switched off in the firmware is down, at both ends | `port-off` | |
 | `fw/test_port_status.py`: the firmware says of a copper port's link what it is, on the console and by LLDP | `port-status` | |
 | `fw/test_port_speed.py`: a port's speed and duplex setting changes its link, and the firmware lists what the other end offers; `net/test_port_off.py`: a port set to a speed that the other end doesn't have is down at both ends | `port-speed` | |

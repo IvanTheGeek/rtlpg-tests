@@ -75,7 +75,7 @@ def main():
         """Whether the right end is shut and nothing else, and each cable's last four BPDUs name the right root and speak of no change:
         they are 2 seconds apart, and what a switch heard before counts for 6"""
         said = PRIO[root] << 60 | int(ring.mac[root].replace(":", ""), 16)
-        return all([(r, f & CHANGE) for _, f, r in e.heard[-4:]] == [(said, 0)] * 4 for e in ring.ears.values()) and shut() == [SHUT[root]]
+        return all([(r, f & CHANGE) for _, f, r, _ in e.heard[-4:]] == [(said, 0)] * 4 for e in ring.ears.values()) and shut() == [SHUT[root]]
 
     def comes_to_rest(what, begun):
         t = time.monotonic()
