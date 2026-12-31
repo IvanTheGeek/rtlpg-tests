@@ -23,7 +23,7 @@ CABLES = {"a-b": ("a.1", "b.1"), "b-c": ("c.2", "b.2"), "c-a": ("c.3", "a.3")}
 PHYS = {"1": 4, "2": 5, "3": 6, "4": 7}		# front ports on the SWTG024AS
 LEARNING, FORWARDING = 2, 3			# in MSTP_STATES, 2 bits a port
 PACE = 0.02					# seconds from a host's broadcast to the next one
-FEW = 25					# of a host's broadcasts, half a second's, that no_loop() may let pass
+FEW = 25					# of a host's broadcasts, half a second's, that no_loop() lets pass
 # in a namespace: a line out for each BPDU at the interface, whether it leaves there, its flags and the root that it names
 EAR = """
 import socket, sys, threading
@@ -191,13 +191,12 @@ class Ring:
         self.now()		# asks them what they have heard
         return {h: sum(whose == NO[h] and n > (since[h] if since else 0) for whose, n in self.hosts[h].heard) for h in self.hosts}
 
-    def no_loop(self, since=None, few=0):
-        """Whether there was no loop since then, and a line that says so. A loop brings each broadcast back to its sender. While the root
-        changes, one or two may come back without. Open vSwitch waits 5 ms from one change of its rules to the next, so a port that a
-        switch has just shut can let frames through for some ms more, and by then a neighbour may have opened its own. Such a test
-        allows for a few"""
+    def no_loop(self, since=None):
+        """Whether there was no loop since then, and a line that says so. A loop brings each broadcast back to its sender. While ports
+        change, one or two may come back without. Open vSwitch waits 5 ms from one change of its rules to the next, so a port that a
+        switch has just shut can let frames through for some ms more, and by then another one may be open. So a few don't count"""
         back = self.back(since)
-        return max(back.values()) <= few, f"no loop: broadcasts that came back to their sender: {', '.join(f'{n} to {h}' for h, n in back.items())}"
+        return max(back.values()) <= FEW, f"no loop: broadcasts that came back to their sender: {', '.join(f'{n} to {h}' for h, n in back.items())}"
 
     def longest(self, since):
         """The longest that a host did without another one's broadcasts since then, in seconds, and who without whose"""

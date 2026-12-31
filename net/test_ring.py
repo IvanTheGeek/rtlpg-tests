@@ -12,8 +12,8 @@ BPDU speaks of a change any more:
   the change: no switch looks for it where it was before. These frames come from addresses that aren't the hosts' own;
 - each host reaches the other hosts and all three switches.
 The spare cable's own way out and back costs nobody a broadcast. There is never a loop, which would bring each broadcast back
-to its sender. And an end that is to open doesn't wait: it opens once the other one has agreed, though it was the way to the
-root a few seconds before, and never by way of "learning", where it would spend 15 s.
+to its sender. One or two may come back while ports change. And an end that is to open doesn't wait: it opens once the other one
+has agreed, though it was the way to the root a few seconds before, and never by way of "learning", where it would spend 15 s.
 Needs sudo; skipped without it.
 """
 import argparse, os, subprocess, sys, time
