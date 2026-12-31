@@ -52,11 +52,13 @@ core: need-image unit
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
 # and over OVS, switching, two switches cabled, three in a row and three in a
-# ring, also one that loses its root, IGMP snooping against silicon
+# ring, also one that loses its root or where spanning tree starts with the
+# cables in, IGMP snooping against silicon
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" \
-		"net/test_ring.py $(FW_IMAGE)" "net/test_ring_root.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
+		"net/test_ring.py $(FW_IMAGE)" "net/test_ring_root.py $(FW_IMAGE)" \
+		"net/test_ring_start.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
 update: need-image

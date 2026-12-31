@@ -1,9 +1,9 @@
-"""ring.py - three switches in a ring, for net/test_ring.py and net/test_ring_root.py.
+"""ring.py - three switches in a ring, for the tests net/test_ring*.py.
 
 Switches a, b and c (tools/rtlswitch.py Net), a cable between each two of them, and a host on each one's front port 4, that sends a
 broadcast every 20 ms. An ear at each cable hears spanning tree's BPDUs, in both directions.
 """
-import collections, os, re, subprocess, sys, threading
+import collections, os, re, subprocess, sys, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 sys.path.insert(0, os.path.join(paths.OVS, "tools"))
@@ -86,7 +86,7 @@ class There:
 
 
 class Ear(There):
-    """The BPDUs at one end of a cable: whether each leaves there, its flags and the root that it names"""
+    """The BPDUs at one end of a cable: whether each leaves there, its flags, the root that it names and when it came"""
     def __init__(self, ns, dev):
         super().__init__(ns, EAR, dev)
         self.heard = []
@@ -94,7 +94,7 @@ class Ear(There):
 
     def hear(self):
         for line in self.p.stdout:
-            self.heard.append(tuple(map(int, line.split())))
+            self.heard.append((*map(int, line.split()), time.monotonic()))
 
 
 class Host(There):
