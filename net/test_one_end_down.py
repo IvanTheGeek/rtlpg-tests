@@ -11,8 +11,8 @@ port). Host h1 is on front port 1, copper, h2 in cage 1 with a copper module for
 - They reach each other, and the firmware has h2's port at 10G.
 - The cage's SerDes off, by its register, as a firmware switches such a port
   off: the firmware says that the port is down, h2 still has its link, and no
-  frame gets from h2 to h3 or back. On an RTL8372 a computer behind such a
-  module kept its link all of 12 times.
+  frame gets from h2 to h3 or back: h2 has counted none of h3's pings. On an
+  RTL8372 a computer behind such a module kept its link all of 12 times.
 - The MAC of h1's port forced down: the same there.
 - Spanning tree's frames get no further than others: Open vSwitch lets them in at
   a port that takes nothing. The chip is told to pass them on like others here.
@@ -99,6 +99,11 @@ def main():
         """Whether the host's own port has a link"""
         return sudo("ip", "netns", "exec", lab.host_ns(front[host]), "cat", "/sys/class/net/eth0/carrier", check=False).stdout.strip() == "1"
 
+    def pinged(host):
+        """How many pings of others the host has got, by its own count"""
+        snmp = sudo("ip", "netns", "exec", lab.host_ns(front[host]), "cat", "/proc/net/snmp").stdout
+        return int(dict(zip(*(l.split() for l in snmp.splitlines() if l.startswith("Icmp:"))))["InEchos"])
+
     def link(host):
         """What the firmware says of the host's port"""
         v = fw.read("stat")
@@ -120,10 +125,14 @@ def main():
             other = {"h1": "h2", "h2": "h1"}[host]
             fw.send(f"regset {register:04x} {down:08x}")
             ok = until(lambda: link(host)[0] == "down")
+            settled(lab, lab.host_ns(front["h3"]), SWITCH)
+            pings = pinged(host)
             frames = counted(host, other)
             got = carrier(host), reaches(host, "h3"), reaches("h3", host), until(lambda: reaches(other, "h3")), carrier(host), link(host)[0]
             check(ok and got == (True, False, False, True, True, "down"),
                   f"{what}: the firmware has the port of {host} down, {host} has its link, and doesn't reach h3, nor h3 {host}; {other} reaches h3 {got}")
+            got = pinged(host) - pings
+            check(got == 0, f"... and none of h3's pings gets to {host} {got}")
             got = bpdus(host, other)
             check(got == "..", f"... nor do three spanning tree frames from {host}; two from {other} do {got!r}")
             got = frames, counted(host, other)
