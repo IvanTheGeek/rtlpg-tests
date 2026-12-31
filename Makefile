@@ -52,7 +52,8 @@ core: need-image unit
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
 # and over OVS, switching, two switches cabled, how soon spanning tree passes its
-# news on, IGMP snooping against silicon
+# news on and that it asks before it passes old news on, IGMP snooping against
+# silicon
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_stp_news.py $(FW_IMAGE)" \
