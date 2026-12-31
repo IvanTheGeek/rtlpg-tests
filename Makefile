@@ -70,14 +70,14 @@ core: need-image unit
 # aggregation, a port switched off, an SFP cage that the firmware has off, a
 # port down at its own end alone, the port counters against the hosts', rate
 # limits and storm control, port mirroring, a setting that loses no frame it
-# doesn't concern, the random number in logins and DHCP, and three switches in
-# a row
+# doesn't concern, the random number in logins and DHCP, and three switches, in
+# a row and in a ring
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_many_hosts.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" \
 		"net/test_topo.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)" \
 		"net/test_loop.py $(FW_IMAGE)" "net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
-		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" \
+		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" "net/test_ring.py $(FW_IMAGE)" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
 		"net/test_cages.py $(FW_IMAGE)" "net/test_one_end_down.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
