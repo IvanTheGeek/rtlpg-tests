@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_cages.py - a port in an SFP cage whose SerDes the firmware has off is down, at both ends.
+"""test_cages.py - a port in an SFP cage whose SerDes the firmware has off, or at another speed than the cable, is down, at both ends.
 
     net/test_cages.py IMAGE [--rtlsim build/rtlsim]
 
@@ -11,6 +11,8 @@ front ports 5; hosts h1 on a.1, h2 on a.6, in a's other cage, and h3 on b.1.
   On an RTL8372, with a DAC between two of its cages, both ends went down, too.
 - The one for port 6 off: h2 has no link, as if its cable was pulled.
 - Each on again: all as before.
+- a's port 5 set to 10G by the command sfp, while the cable is one for 1G, as
+  the modules are: down at both ends, too, and back with auto.
 Needs sudo; skipped without it.
 """
 import argparse, os, re, subprocess, sys
@@ -63,6 +65,13 @@ def main():
         """What the firmware says of a port's link"""
         return fw[sw].read("stat").get(f"state.port.{port}.link")
 
+    def speed(how):
+        """a's port 5 set to it: by the cage's number, or by the port's, as RTLPlayground's own firmware has it"""
+        try:
+            fw["a"].config(f"sfp 1 {how}")
+        except fwcli.Refused:
+            fw["a"].config(f"sfp 5 {how}")
+
     def serdes(port, off):
         """a's for that port, off or as the firmware set it"""
         fw["a"].send(f"regset {SDS_MODES} {was | OFF[port] if off else was:08x}")
@@ -89,6 +98,14 @@ def main():
         serdes(6, off=False)
         ok = until(lambda: carrier("h2") == "1" and link("a", 6) == "up")
         check(ok and until(lambda: reaches("h2")), "on again: h2 has its link back, and h1 reaches it")
+
+        speed("10g")
+        ok = until(lambda: link("a", 5) == link("b", 5) == "down")
+        check(ok and not reaches("h3") and until(lambda: reaches("h2")),
+              "a's port 5 set to 10G, and the cable is one for 1G: both ends say down, h1 doesn't reach h3, but h2")
+        speed("auto")
+        ok = until(lambda: link("a", 5) == link("b", 5) == "up")
+        check(ok and until(lambda: reaches("h3")), "back to auto: both have the link back, and h1 reaches h3")
     finally:
         net.stop()
     print("test_cages: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
