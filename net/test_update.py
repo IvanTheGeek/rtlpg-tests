@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """test_update.py - a firmware update through the web UI, on a persistent flash.
 
-    net/test_update.py IMAGE [--rtlsim build/rtlsim]
+    net/test_update.py IMAGE [--board FILE] [--rtlsim build/rtlsim]
 
 The switch boots IMAGE on a --flash file; Linux in a private network
 namespace (a tap on the --nic socket, as test_net.py) logs in and uploads
@@ -21,13 +21,17 @@ images as RTLPlayground's tools/fwupdate.py does (a multipart POST to
   a power cut in the middle of the copy (rtlsim killed: the flash file is
   written through, so it keeps what was programmed) and a power-on finish
   the install.
+An image for the standard flash layout (lib/layout.py) gets a chip of 1 MB, if
+the board's is smaller: with less, the firmware refuses an update, which is
+checked first. It has no loader, so there is no counter to wait for.
 The peer is there before the switch, so the firmware's clock runs with the wall
 clock from its boot on (rtlsim --realtime). Needs sudo; skipped without it.
 Real time: ~1.5 min.
 """
-import argparse, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
+import layout
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "../fw"))
 from console import Console, PROMPT
@@ -37,12 +41,16 @@ failures = 0
 IP = "192.168.10.247"	# config.txt's, on every branch
 HOSTNAME = "update-test"
 CONFIRM, PROGRAM = b"addr=03a000", b"cmd=02"	# in --trace-flash's words: a read of LDR_BOOTCNT, a page written
-# In the switch's network: a request from stdin to its web server, as it comes, and the answer's body to stdout
+# In the switch's network: a request from stdin to its web server, as it comes, and the answer's body to stdout. The switch may refuse
+# it before it has all come
 RELAY = """
 import http.client, socket, sys
 with socket.create_connection((sys.argv[1], 80), 120) as s:
-    while d := sys.stdin.buffer.read1():
-        s.sendall(d)
+    try:
+        while d := sys.stdin.buffer.read1():
+            s.sendall(d)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
     r = http.client.HTTPResponse(s)
     r.begin()
     sys.stdout.buffer.write(r.read())
@@ -63,15 +71,15 @@ class Switch:
     """rtlsim on the flash file, with Linux on port 4 through a tap. The image
     only fills a new flash file; an existing one is powered on as it is."""
 
-    def __init__(self, a, d, ns):
+    def __init__(self, a, d, ns, *options):
         self.d, self.ns = d, ns
         sock, self.trace = os.path.join(d, "nic.sock"), os.path.join(d, "flash.log")
         self.bridge = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", ns, sys.executable,
                                         os.path.join(HERE, "tapbridge.py"), sock, "rtap0"], stdout=subprocess.PIPE)
         self.bridge.stdout.readline()		# it waits for rtlsim now
         with open(self.trace, "wb") as f:
-            self.c = Console(a.rtlsim, a.image, ["--flash", os.path.join(d, "flash.bin"), "--trace-flash",
-                                                 "--nic", sock, "--nic-port", "4"], stderr=f)
+            self.c = Console(a.rtlsim, a.image, ["--flash", os.path.join(d, "flash.bin"), "--trace-flash", "--nic", sock,
+                                                 "--nic-port", "4", *(["--board", a.board] if a.board else []), *options], stderr=f)
         self.booted = 0
 
     def boot(self, timeout=60):
@@ -113,7 +121,11 @@ class Switch:
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as p:
             p.stdin.write(post + head + img[:10000])
             pause()
-            answer = p.communicate(img[10000:] + tail)[0]
+            try:
+                p.stdin.write(img[10000:] + tail)
+            except BrokenPipeError:
+                pass
+            answer = p.communicate()[0]
         return answer.decode(errors="replace").strip()
 
     def save(self, om):
@@ -151,13 +163,17 @@ def boots(log):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
+    ap.add_argument("--board")
     ap.add_argument("--rtlsim", default=paths.RTLSIM)
     a = ap.parse_args()
     if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
         print("update: no passwordless sudo, skipped")
         return 0
     img = open(a.image, "rb").read()
-    resumes = b"Resuming the update" in img
+    resumes, loader = b"Resuming the update" in img, not layout.standard(img)
+    size = json.load(open(a.board))["flash"]["size"] if a.board else "512K"
+    small = not loader and size == "512K"
+    options = ["--flash-size", "1M"] if small else []
 
     d = tempfile.mkdtemp(prefix="rtlsim-update-")
     ns = f"rtlsimu{os.getpid()}"
@@ -169,7 +185,18 @@ def main():
     open(bad, "wb").write(img[:0x5000] + bytes([img[0x5000] ^ 0xff]) + img[0x5001:])
     sw = None
     try:
-        sw = Switch(a, d, ns)
+        if small:
+            sw = Switch(a, d, ns)
+            sw.boot()
+            sw.login()
+            verdict = sw.upload(a.image)
+            sw.c.expect(b"nothing", 2)
+            log = sw.c.log.decode(errors="replace")
+            check("400 Bad Request" in verdict and "Flash too small for firmware upload" in log and boots(log) == 1,
+                  "with a chip of 512 KB it refuses an update" + ("" if "400" in verdict else f", not {verdict[:60]!r}") + ", and carries on")
+            sw.close()
+            os.remove(os.path.join(d, "flash.bin"))
+        sw = Switch(a, d, ns, *options)
         up = sw.boot()
         fw = fwcli.FwCli(fwcli.console_sender(sw.c))
         check(up and fw.read("ip").get("state.mgmt.ip") == IP,
@@ -178,17 +205,17 @@ def main():
         sw.login()
         check(sw.save(fw.om), f"a hostname ({HOSTNAME}) saved from the web")
         sw.close()
-        sw = Switch(a, d, ns)		# on again: 8 s from the prompt to loader_confirm()
+        sw = Switch(a, d, ns, *options)		# on again: 8 s from the prompt to loader_confirm()
         sw.boot()
         sw.login()
-        verdict = sw.upload(a.image, sw.past_confirm)
+        verdict = sw.upload(a.image, sw.past_confirm if loader else lambda: None)
         before, _, after = sw.since_boot().partition(CONFIRM)
         across = PROGRAM in before and PROGRAM in after
         up = verdict.startswith("OK") and sw.wait_boots(3)
         log = sw.c.log.decode(errors="replace")
         third = log[log.rfind("Software version:"):]
         why = [w for w, bad in (("3 boots", boots(log) != 3),
-                                ("loader_confirm() during the upload", not across),
+                                ("loader_confirm() during the upload", loader and not across),
                                 ("verified", not re.search(r"found update image!\nChecking integrity\.*Checksum OK", log)),
                                 ("staging cleared", "no update image found" not in third)) if bad]
         if up:
@@ -196,11 +223,12 @@ def main():
             kept = fw.read("hostname").get("sys.hostname")
             if kept != HOSTNAME:
                 why.append(f"config kept (hostname {kept!r})")
-        check(up and not why, f"a good image, uploaded across loader_confirm() "
+        check(up and not why, f"a good image{', uploaded across loader_confirm()' if loader else ''} "
               f"({verdict[:30]!r}), is staged, verified, copied, and the switch comes back with its config"
               + (f"; not: {why}" if why else ""))
 
-        sw.past_confirm()
+        if loader:
+            sw.past_confirm()
         sw.login()		# the reboots ended the session
         verdict = sw.upload(bad)
         sw.c.expect(b"nothing", 2)

@@ -62,7 +62,7 @@ net: need-image
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
 update: need-image
-	$(PY) net/test_update.py $(FW_IMAGE)
+	$(PY) net/test_update.py $(FW_IMAGE) $(FWB)
 
 # A power cut at every step of a web install (no sudo; minutes, in parallel)
 powercut: need-image
