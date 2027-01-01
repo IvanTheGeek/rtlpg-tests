@@ -179,7 +179,8 @@ def main():
             h2.says(h2.bridge, 0)
         asks_first("the way gets longer", longer, 100000)
         news("a shorter one again", lambda: h1.says(BETTER, 50), BETTER, port + 50)
-        until(lambda: (time.monotonic() - regular[-1]) % HELLO < 1)		# the next regular BPDU is far off
+        since = len(h2.heard)
+        until(lambda: len(h2.heard) > since)		# a regular BPDU, so the next one is far off
         for what in "the way to a computer has changed", "and again a second later":
             news(what, lambda: h1.send(BETTER, 50, CHANGE), BETTER, port + 50, CHANGE)
             time.sleep(1)
