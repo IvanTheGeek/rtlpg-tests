@@ -13,7 +13,7 @@ silicon.
   registers, the VLAN table, the L2 table.
 - With a 10G module in SFP slot 1 (tools/mksfp.py), the firmware reads its
   EEPROM over I2C when its SFP poll finds it, and in the sfp command, and the
-  port is up at 10G then; slot 2 stays empty.
+  port is up at 10G then; slot 2, if the board has one, stays empty.
 - A board file (--board) sets the chip's identity (another UUID: another
   default MAC) and the modules in the cages (a path relative to it).
 - With --flash, the chip persists: the first boot writes the default config,
@@ -97,6 +97,18 @@ def run(c, cmd):
     c.send(cmd)
     ok = c.expect(PROMPT, 60)
     return ok, c.log[start:].decode(errors="replace")
+
+
+def said(c, pat, timeout, since=0):
+    """Whether the console has said pat since that place in c.log, or does in
+    time. c.expect() looks only at what it reads itself, so of two in a row
+    the second misses a text that came in the same read as the first one's."""
+    end = time.time() + timeout
+    while not re.search(pat, c.log[since:]):
+        if time.time() > end:
+            return False
+        c.expect(b"\n", 0.2)
+    return True
 
 
 def values(out):
@@ -184,7 +196,7 @@ def main():
         subprocess.run([sys.executable, os.path.join(paths.OVS, "tools/mksfp.py"), sfp, "--vendor", "ACME"], check=True)
         c = Console(a.rtlsim, a.image, bargs + ["--sfp", f"1={sfp}", "--link", f"{cages[0]['phys']}=10g"])
         # the main loop's SFP poll finds it after the prompt
-        up = c.expect(PROMPT, 120) and c.expect(b"Module: ACME", 30)
+        up = c.expect(PROMPT, 120) and said(c, rb"Module: ACME ", 30)
         boot = c.log.decode(errors="replace")
         light = "<SFP-RX OK>  Slot: 1" in boot
         if up and not light and "<SFP-RX LOS>  Slot: 1" not in boot:
@@ -211,14 +223,13 @@ def main():
         else:
             # after the insertion's last step, the SerDes set for the module: on feat/sched
             # an sfp typed while its SFP task still reads the module gets "I2C read failed"
-            c.expect(b"RTL837X_REG_SDS_MODES", 30)
-            c.expect(PROMPT, 5)
+            said(c, rb"Module: ACME (?s:.*)RTL837X_REG_SDS_MODES.*\n", 30)
             start = len(c.log)
-            c.send("sfp")	# its reply ends with slot 2; a scheduler's SFP task may print and prompt first
-            ok = c.expect(b"Slot 2 - ", 60) and c.expect(PROMPT, 10)
+            c.send("sfp")	# its reply ends with the last slot; a scheduler's SFP task may print and prompt first
+            ok = said(c, rb"Slot %d - (?s:.*)\n> " % len(cages), 60, start)
             out = c.log[start:].decode(errors="replace")
             check(ok and "Slot 1 - Rate: 67" in out and "Options: 68" in out and "Vcc: 80e8" in out
-                  and "Slot 2 - empty" in out, "the sfp command reads its identity and diagnostics")
+                  and (len(cages) < 2 or "Slot 2 - empty" in out), "the sfp command reads its identity and diagnostics")
             ok, out = run(c, "stat")	# not the table of the boot: the SerDes was still off
             check(ok and "\tSFP IN\t10G\t" in out, "its port is up at 10G")
         c.close()
@@ -231,7 +242,7 @@ def main():
         next(p for p in b["ports"] if "sfp" in p and p["sfp"]["slot"] == 1)["sfp"]["module"] = "m.bin"
         json.dump(b, open(os.path.join(d, "board.json"), "w"))
         c = Console(a.rtlsim, a.image, ["--board", os.path.join(d, "board.json"), "--link", f"{cages[0]['phys']}=10g"])
-        up = c.expect(PROMPT, 120) and c.expect(b"Module: BOARDFILE", 30)
+        up = c.expect(PROMPT, 120) and said(c, rb"Module: BOARDFILE", 30)
         mac = re.search(rb"Setting MAC to: ([0-9a-f:]+)", c.log)
         check(up and mac is not None and mac.group(1).decode() != smac,
               f"a board file: another UUID gives another MAC ({mac.group(1).decode() if mac else None}), "
