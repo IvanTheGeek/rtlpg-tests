@@ -11,6 +11,7 @@ BPDU speaks of a change any more:
 - a host's broadcast gets to each other one once, and a frame for one of them arrives though that one has said nothing since
   the change: no switch looks for it where it was before. These frames come from addresses that aren't the hosts' own;
 - each host reaches the other hosts and all three switches.
+A cable that is pulled costs nobody more than 0.3 seconds of another one's broadcasts.
 The spare cable's own way out and back costs nobody a broadcast. There is never a loop, which would bring each broadcast back
 to its sender. One or two may come back while ports change. And an end that is to open doesn't wait: it opens once the other one
 has agreed, though it was the way to the root a few seconds before, and never by way of "learning", where it would spend 15 s.
@@ -25,6 +26,7 @@ from waits import until
 failures = 0
 PRIO = {"a": 2, "b": 4, "c": 8}
 CHANGE, PROPOSAL, AGREEMENT = 0x01, 0x02, 0x40	# a BPDU's flags
+LONGEST = 0.3					# seconds without another host's broadcasts
 STEPS = [("c-a",), (), ("a-b",), (), ("b-c",), (), ("c-a", "a-b"), ()]		# the cables that are out
 
 
@@ -107,6 +109,9 @@ def main():
                 ring.net.link(CABLES[c][0], not cables)
             ring.out = cables
             comes_to_rest(begun if what[:3] == "b-c" else None)
+            if cables:
+                seconds, who = ring.longest(begun)
+                check(seconds <= LONGEST, f"  nobody does without for long: {who} for {seconds:.2f} s")
             for c, e in ring.ears.items():
                 late += [f"{end} asked {n} times more with {what}" for end, n in zip(CABLES[c], asks(e.heard[heard[c]:])) if n > 2]
         check(*ring.no_loop())
