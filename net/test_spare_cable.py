@@ -14,7 +14,12 @@ Checks:
   the other switch knows its address at that cable. By the spare one, too, they
   would reach the hosts twice, and the address could be known there, where the
   switch takes nothing in;
-- LLDP, which the firmware sends to each port by name, leaves by both;
+- LLDP and LACP, which the firmware sends to each port by name, leave by both.
+  Once the other switch has learned who sent that, it still knows this one at
+  the working cable, and a computer behind it gets an answer;
+- what goes to a port by name, BPDUs too, comes from an address of that port,
+  and never from the switch's own. Here the switches' addresses end in 7, which
+  is the chip's number for front port 4;
 - with the working cable pulled, the spare one takes over, for the switch's
   broadcasts as well.
 Needs sudo; skipped without it.
@@ -125,7 +130,7 @@ def main():
         mac = re.search(r"lladdr ([0-9a-f:]+)", net.sh(far, "ip", "neigh", "show", IP[sw]).stdout)[1]
         own = mac.replace(":", "")
         ears.update({h: Ear(net.host_ns(h), "eth0") for h in ("h1", "h2")})
-        ears.update({e: Ear(net.labs[other].ns, net.cables[e]) for e in (there[cable], there[spare])})
+        ears.update({e: Ear(net.labs[e[0]].ns, net.cables[e]) for e in there})
 
         def through():
             """All that the switch has sent has come to both hosts: so has its answer to a ping, which it sent after that"""
@@ -154,8 +159,27 @@ def main():
         row = fw[other].read("l2").get(f"state.l2.{mac}/1", "")
         check(f"port {there[cable][2]} " in row and until(lambda: ping(far, sw)),
               f"switch {other} knows {sw}'s address at that cable, and {far} still reaches it: {row!r}")
-        n = heard("0180c200000e" + own + "88cc", ["lldp on"], "lldp off")
-        check(n[there[cable]] > 0 and n[there[spare]] > 0, f"LLDP, sent to each port by name, leaves by both cables: {n}")
+
+        def known(mac):
+            """The port at which the other switch knows this address"""
+            return fw[other].read("l2").get(f"state.l2.{mac}/1", "").partition("port ")[2][:1]
+        fw[other].config("lldp on")		# or it passes on what comes, by the other cable too
+        for what, frame, on, off in ("LLDP", "88cc", "lldp on", "lldp off"), ("LACP", "8809", "lag 1 lacp 3 4", "lag 1 d"):
+            before = {e: ears[e].count(frame) for e in (there[cable], there[spare])}
+            fw[sw].config(on)
+            check(until(lambda: all(ears[e].count(frame) > n for e, n in before.items())), f"{what}, sent to each port by name, leaves by both cables")
+            sender = next((":".join(re.findall("..", f[12:24])) for f in reversed(ears[there[spare]].frames) if f.endswith(frame)), "")
+            until(lambda: known(sender) == there[spare][2])
+            at, answer = known(mac), net.sh(far, "ping", "-c", "1", "-W", "1", IP[sw]).returncode == 0
+            fw[sw].config(off)
+            check(at == there[cable][2] and answer, f"and switch {other} still knows {sw} at port {there[cable][2]}: at {at or 'none'}, "
+                  f"and {far} gets {'an' if answer else 'NO'} answer")
+        bpdu_etc = lambda e: {f[12:24] for f in ears[e].frames if f.startswith("0180c2")}
+        until(lambda: all(ears[e].count("") and bpdu_etc(e) for e in there))
+        by = {there[e]: sorted(bpdu_etc(e)) for e in there}
+        macs = {s: re.search(r"lladdr ([0-9a-f:]+)", net.sh(far, "ip", "neigh", "show", IP[s]).stdout)[1].replace(":", "") for s in "ab"}
+        check(all(len(s) == 1 for s in by.values()) and len({s[0] for s in by.values()} | set(macs.values())) == 6,
+              f"each port's own frames come from an address of its own: {by}, and the switches' are {macs}")
 
         net.link(cable, False)
         start = time.time()
