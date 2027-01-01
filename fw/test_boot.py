@@ -17,7 +17,9 @@ silicon.
 - A board file (--board) sets the chip's identity (another UUID: another
   default MAC) and the modules in the cages (a path relative to it).
 - With --flash, the chip persists: the first boot writes the default config,
-  the second finds it.
+  the second finds it. An image for the standard flash layout (lib/layout.py)
+  comes with one: there the switch starts with another address in it, until
+  "factory-reset", and the second boot has the default one, too.
 
 An object-model image (it answers get port.1.pvid) is checked the same way
 through its CLI: the silicon log less the lines its boot no longer prints
@@ -28,12 +30,16 @@ state.sfp.S.present; set/apply vlan.10 read back from the VLAN table
 state.sfp.S once it is ready; and --flash keeping a saved config (its boot
 writes no default config: a blank one stays blank until a save).
 
+RTLPlayground's own firmware has the old commands, and names a cage by its
+port where the fork's names it by its slot.
+
 --board (default the SWTG024AS's): the chip, the ports and cages follow it;
 the silicon log and port table are the SWTG024AS's, checked on it alone.
 """
 import argparse, json, os, re, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
+import layout
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from console import Console, PROMPT
 
@@ -79,6 +85,12 @@ def no_longer(lines):
     return out
 
 
+def too_small(lines):
+    """The same log of an image for the standard flash layout, which has no
+    room for an update on the bench's 512 KB"""
+    return ["Flash too small for updating; skipping update check" if l.startswith("Checking for update image") else l for l in lines]
+
+
 def in_order(want, have):
     i, missing = 0, []
     for w in want:
@@ -111,6 +123,11 @@ def said(c, pat, timeout, since=0):
     return True
 
 
+def address(c):
+    """The address that the switch has, as its last start took it from its config"""
+    return (re.findall(rb"Setting ip: (\S+)", c.log) or [b""])[-1].decode()
+
+
 def values(out):
     return dict(l.split(" ", 1) for l in out.replace("\r", "").split("\n") if l.startswith(("state.", "port.", "vlan.", "sys.")) and " " in l)
 
@@ -122,6 +139,9 @@ def main():
     ap.add_argument("--rtlsim", default=paths.RTLSIM)
     a = ap.parse_args()
     bd = json.load(open(a.board or DEFAULT_BOARD))
+    with open(a.image, "rb") as f:
+        img = f.read()
+    standard = layout.standard(img)
     bargs = ["--board", a.board] if a.board else []
     silicon = os.path.basename(a.board or DEFAULT_BOARD) == os.path.basename(DEFAULT_BOARD)	# the log's board
     copper = [p for p in bd["ports"] if "sfp" not in p]
@@ -135,11 +155,15 @@ def main():
     if not up:
         c.close()
         return 1
-    boot = [l.rstrip() for l in c.log.decode(errors="replace").splitlines()]
+    boot = [l.rstrip().removesuffix(" (1 MB is needed for image updating)") for l in c.log.decode(errors="replace").splitlines()]
     smac = re.search(r"Setting MAC to: ([0-9a-f:]+)", "\n".join(boot))
     smac = smac.group(1) if smac else "06:0f:00:c8:54:07"
     om = "port.1.pvid " in run(c, "get port.1.pvid")[1]
     gold = [l.rstrip() for l in open(os.path.join(HERE, "golden/swtg024as-boot.log"), errors="replace")]
+
+    expected = no_longer(golden_lines(os.path.join(HERE, "golden/swtg024as-boot.log")))
+    if standard:
+        expected = too_small(expected)
 
     def port_rows(lines):
         i = next(k for k, l in enumerate(lines) if l.startswith("Port\tState"))
@@ -147,7 +171,7 @@ def main():
     if not silicon:
         print("skipped: the silicon boot log and port table (the SWTG024AS's, not this board's)")
     elif om:
-        want = [l for l in no_longer(golden_lines(os.path.join(HERE, "golden/swtg024as-boot.log"))) if not OM_QUIET.match(l)]
+        want = [l for l in expected if not OM_QUIET.match(l)]
         missing = in_order(want, boot)
         check(not missing, "the silicon boot log appears in order, less the old boot's EEE and igmp_setup lines"
               + (f"; missing: {missing[:3]}" if missing else ""))
@@ -161,7 +185,7 @@ def main():
                          {"2g5": "2.5G", "10g": "10G", "1g": "1G", "down": "Down"}.get(link, link)))
         check(rows == port_rows(gold), f"state.port and state.sfp match silicon's port table: {rows}")
     else:
-        missing = in_order(no_longer(golden_lines(os.path.join(HERE, "golden/swtg024as-boot.log"))), boot)
+        missing = in_order(expected, boot)
         check(not missing, "the silicon boot log appears in order" + (f"; missing: {missing[:3]}" if missing else ""))
         check(port_rows(boot) == port_rows(gold), f"port table State/Link match silicon: {port_rows(boot)}")
 
@@ -191,6 +215,7 @@ def main():
               "the L2 table holds the CPU's MAC (static, VLAN 1)")
     c.close()
 
+    names = [r"(Slot:? %d|[Pp]ort:? %s)\b" % (p["sfp"]["slot"], p["front"]) for p in cages]	# of the cages, as either firmware says them
     with tempfile.TemporaryDirectory() as d:
         sfp = os.path.join(d, "sfp.bin")
         subprocess.run([sys.executable, os.path.join(paths.OVS, "tools/mksfp.py"), sfp, "--vendor", "ACME"], check=True)
@@ -198,12 +223,12 @@ def main():
         # the main loop's SFP poll finds it after the prompt
         up = c.expect(PROMPT, 120) and said(c, rb"Module: ACME ", 30)
         boot = c.log.decode(errors="replace")
-        light = "<SFP-RX OK>  Slot: 1" in boot
-        if up and not light and "<SFP-RX LOS>  Slot: 1" not in boot:
+        light = re.search("<SFP-RX OK>  " + names[0], boot) is not None
+        if up and not light and not re.search("<SFP-RX LOS>  " + names[0], boot):
             # no LOS line either way: a board file without the cage's LOS pin
             # (GPIO_NA, as the SWTG024AS's since 0c8a439); state.sfp says so
             light = not om or values(run(c, "get state.sfp.1.los")[1]).get("state.sfp.1.los") == "none"
-        check(up and "<MODULE INSERTED>  Slot: 1" in boot and light
+        check(up and re.search("<MODULE INSERTED>  " + names[0], boot) is not None and light
               and re.search(r"Rate: 67  Encoding: 06  Module: ACME ", boot) is not None
               and (om or re.search(r"\tSFP IN\t", boot) is not None),
               "an SFP module in slot 1: the firmware finds it and reads its EEPROM, its LOS pin says light (or the board has none)")
@@ -223,13 +248,15 @@ def main():
         else:
             # after the insertion's last step, the SerDes set for the module: on feat/sched
             # an sfp typed while its SFP task still reads the module gets "I2C read failed"
-            said(c, rb"Module: ACME (?s:.*)RTL837X_REG_SDS_MODES.*\n", 30)
+            said(c, rb"Module: ACME (?s:.*)(RTL837X_REG_SDS_MODES|Set SDS: 0\d, mode: 10G).*\n", 30)
             start = len(c.log)
-            c.send("sfp")	# its reply ends with the last slot; a scheduler's SFP task may print and prompt first
-            ok = said(c, rb"Slot %d - (?s:.*)\n> " % len(cages), 60, start)
+            c.send("sfp")	# its reply ends with the last cage; a scheduler's SFP task may print and prompt first
+            ok = all(said(c, (n + " - ").encode(), 60, start) for n in names)
+            last = max([start, *(start + m.end() for n in names for m in re.finditer((n + " - ").encode(), c.log[start:]))])
+            ok = ok and said(c, rb"\n> ", 60, last)
             out = c.log[start:].decode(errors="replace")
-            check(ok and "Slot 1 - Rate: 67" in out and "Options: 68" in out and "Vcc: 80e8" in out
-                  and (len(cages) < 2 or "Slot 2 - empty" in out), "the sfp command reads its identity and diagnostics")
+            check(ok and re.search(names[0] + " - Rate: 67", out) and "Options: 68" in out and "Vcc: 80e8" in out
+                  and all(re.search(n + " - empty", out) for n in names[1:]), "the sfp command reads its identity and diagnostics")
             ok, out = run(c, "stat")	# not the table of the boot: the SerDes was still off
             check(ok and "\tSFP IN\t10G\t" in out, "its port is up at 10G")
         c.close()
@@ -251,7 +278,10 @@ def main():
 
     with tempfile.TemporaryDirectory() as d:
         state = os.path.join(d, "flash.bin")
-        seen = []
+        seen, default, other = [], re.search(rb"ip (\S+)", img[layout.CONFIG:]), b"192.168.10.99"
+        if standard and not om:
+            with open(state, "wb") as f:
+                f.write(img[:layout.CONFIG] + (b"ip " + other).ljust(layout.SECTOR, b"\0") + img[layout.CONFIG + layout.SECTOR:])
         for n in range(2):
             c = Console(a.rtlsim, a.image, bargs + ["--flash", state])
             c.expect(PROMPT, 120)
@@ -262,11 +292,20 @@ def main():
                     c.expect(b"\x00never", 1)	# the flash job
                 v = values(run(c, "get state.cfg.format sys.hostname")[1])
                 seen.append((v.get("state.cfg.format"), v.get("sys.hostname")))
+            elif standard:		# on the first boot the config that is there goes, for the image's
+                seen.append(address(c))
+                if n == 0:
+                    start = len(c.log)
+                    c.send("factory-reset")
+                    said(c, rb"Written default config to flash(?s:.*)Setting netmask: (?s:.*)\n> ", 60, start)
+                    seen.append(address(c))
             else:
                 seen.append(b"Written default config to flash" in c.log)
             c.close()
-        want = [("ok", "persist-test")] * 2 if om else [True, False]
-        check(seen == want, f"--flash persists the saved config across boots ({'format, hostname' if om else 'default written'}: {seen})")
+        want, what = ([("ok", "persist-test")] * 2, "format, hostname") if om else \
+            ([other.decode(), *[default and default[1].decode()] * 2], "address, after a factory-reset, and then") if standard else \
+            ([True, False], "default written")
+        check(seen == want, f"--flash persists the saved config across boots ({what}: {seen})")
 
     print(f"test_boot: {'ALL PASS' if not failures else f'{failures} FAILED'}")
     return 1 if failures else 0

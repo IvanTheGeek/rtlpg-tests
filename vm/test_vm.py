@@ -15,8 +15,10 @@ sends out hold (here the kernel forwards, with meters of its own), port 3 gets
 copies of what port 2 sends and receives, and the
 second boot finds the flash the first one left: on main a hostname saved on the
 first boot, on compact-layout and feat/sched the default config the first boot
-wrote (no second "Written default config"). Settings and reads go by
-lib/fwcli.py. Uses KVM if it can.
+wrote (no second "Written default config"). An image for the standard flash
+layout (lib/layout.py) comes with one, and without the object model only the
+web page saves another: there the second boot just comes up. Settings and reads
+go by lib/fwcli.py. Uses KVM if it can.
 """
 import argparse, os, shutil, socket, struct, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -195,16 +197,19 @@ def main():
 
         vm = VM(a.image, data, d, nics=5)
         up = vm.expect(PROMPT, 90)
+        what = "a second boot finds the flash the first left on the data disk"
         if fw.om:
             name = fwcli.FwCli(fwcli.console_sender(vm), om=True).read("hostname").get("sys.hostname") if up else None
             why = [w for w, bad in (("first boot saved a hostname", not saved),
                                     (f"second boot has it ({name!r})", name != "vm-test"),
                                     ("second boot's prompt", not up)) if bad]
+        elif b"Flash too small for updating" in first:	# the standard layout
+            what, why = "a second boot comes up, too", [] if up else ["its prompt"]
         else:
             why = [w for w, bad in (("first boot wrote the default config", b"Written default config to flash" not in first),
                                     ("second boot found it", b"Written default config" in vm.log),
                                     ("second boot's prompt", not up)) if bad]
-        check(not why, "a second boot finds the flash the first left on the data disk" + (f"; not: {why}" if why else ""))
+        check(not why, what + (f"; not: {why}" if why else ""))
         if up:
             fw = fwcli.FwCli(fwcli.console_sender(vm), om=fw.om)
             p1, p5 = Peer(vm.nic[0]), Peer(vm.nic[4])

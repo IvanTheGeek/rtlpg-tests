@@ -1024,23 +1024,25 @@ def _status(x):
 
 
 def _sfp_print(text, m, r):
-    """sfp: per slot empty, unread, or the rate (byte 12, as read: x100
+    """sfp: per slot, which RTLPlayground's own firmware names by its port's
+    number on the front, empty, unread, or the rate (byte 12, as read: x100
     Mbit/s), encoding, the vendor/part/rev fields as one string (split at
     their widths, 16/16/4), the options before the quirks (no path: DESIGN
     keeps them after, state.sfp.S.options), the DDM words."""
     v, rest, s, raw = {}, [], None, {}
     keys = {"Temp": "temp", "Vcc": "vcc", "TX Bias": "txbias", "TX Power": "txpower", "RX Power": "rxpower"}
     for l in _lines(text):
-        a = re.fullmatch(r"Slot (\d) - (empty|I2C read failed on this slot|Rate: ([0-9a-f]{2})  Encoding: ([0-9a-f]{2}))", l)
-        if a:
+        a = re.fullmatch(r"(Slot|Port) (\d+) - (empty|I2C read failed on this slot|Rate: ([0-9a-f]{2})  Encoding: ([0-9a-f]{2}))", l)
+        slot = a and (a[2] if a[1] == "Slot" else slot_of(int(a[2]), r))
+        if slot:
             if s and raw:
                 _ddm(v, s, raw)
-            s, raw = f"state.sfp.{a[1]}.", {}
-            v[s + "present"] = onoff(a[2] != "empty")
-            if a[2] != "empty":
-                v[s + "ready"] = onoff(a[3] is not None)
-            if a[3]:
-                v[s + "rate_mbps"], v[s + "encoding"] = str(int(a[3], 16) * 100), str(int(a[4], 16))
+            s, raw = f"state.sfp.{slot}.", {}
+            v[s + "present"] = onoff(a[3] != "empty")
+            if a[3] != "empty":
+                v[s + "ready"] = onoff(a[4] is not None)
+            if a[4]:
+                v[s + "rate_mbps"], v[s + "encoding"] = str(int(a[4], 16) * 100), str(int(a[5], 16))
             continue
         a = re.fullmatch(r"(Temp|Vcc|TX Bias|TX Power|RX Power|Laser|State|Options): ([0-9a-f]+)", l)
         if s and a:
