@@ -65,6 +65,7 @@ the simulator's `main`, which is what they are for.
 | `fw/test_sfp_port.py`: RTLPlayground's own firmware answers a wrong `sfp` line with how the command goes, by its name and with every speed that it takes. Its `main` (`f4344c5`) fails that: it says `tsfp`, and leaves out `100m` and `auto` | `sfp-usage`, on top of `sfp-speed` | |
 | `fabric/golden`: the 8x's IGMP flows are today's, as the SWGT024's; `make core` failed there | `flow-goldens-8x` | |
 | `fabric/golden`: expected flows for four more boards | `flow-goldens-more`, on top of `flow-goldens-8x` | |
+| `fabric/test_flows.py`: a board without expected flows of its own compares with one that has the same chip and ports. So `make core` is for nearly every board file: 107 of 113, where it was for six | `flows-by-ports`, on top of `mirror` | |
 
 Our changes are under the same MIT license as the rest ([LICENSE](LICENSE)).
 
