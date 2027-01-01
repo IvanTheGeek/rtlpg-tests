@@ -9,8 +9,13 @@ rtlsim's --print-flows (fabric/compiler.h) with golden/CASE.flows (with
 answers get port.1.pvid) takes each case's set/apply lines, an older one the
 old commands; the two configure the same and compare with the same golden.
 --update rewrites the golden files from this run; review the diff.
+
+The flows depend on the chip, on which of its ports is which at the front, and
+on the switch's MAC address. So a board without a golden of its own compares
+with one that has the same chip and ports, whatever the MAC. If there is none,
+nothing is checked, and the test says so.
 """
-import argparse, difflib, os, sys
+import argparse, difflib, json, os, re, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +63,29 @@ def flows(rtlsim, image, board, case):
         c.close()
 
 
+def ports(path):
+    """What the flows depend on in a board file; None without the file."""
+    if not os.path.exists(path):
+        return None
+    b = json.load(open(path))
+    return b["chip"], [(p["front"], p["phys"]) for p in b["ports"]]
+
+
+def like(board):
+    """The name of a board with a golden that has the same chip and ports as this file, and the folder; or None, None."""
+    top, want = os.path.join(HERE, "golden"), ports(board)
+    for name in ["swgt024_v2_0_unmanaged"] + sorted(d for d in os.listdir(top) if os.path.isdir(os.path.join(top, d))):
+        if want and ports(os.path.join(paths.OVS, "boards", name + ".json")) == want:
+            folder = os.path.join(top, name)
+            return name, folder if os.path.isdir(folder) else top		# the first one's are in golden/ itself
+    return None, None
+
+
+def no_mac(flows):
+    """Without the switch's own address, a locally administered one; no other in the flows starts like that."""
+    return re.sub(r"\b06(:[0-9a-f]{2}){5}\b", "(its MAC)", flows)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
@@ -66,7 +94,12 @@ def main():
     ap.add_argument("--update", action="store_true")
     a = ap.parse_args()
     failures = 0
-    gold = os.path.join(HERE, "golden", *([os.path.splitext(os.path.basename(a.board))[0]] if a.board else []))
+    gold, other = os.path.join(HERE, "golden", *([os.path.splitext(os.path.basename(a.board))[0]] if a.board else [])), None
+    if not os.path.isdir(gold) and not a.update:
+        other, gold = like(a.board)
+        if not other:
+            print("test_flows: skipped, no golden has this board's chip and ports; --update writes one")
+            return 0
     for name, case in CASES.items():
         got = flows(a.rtlsim, a.image, a.board, case)
         cmds = case[0]
@@ -75,8 +108,10 @@ def main():
             os.makedirs(gold, exist_ok=True)
             open(path, "w").write(got)
         want = open(path).read() if os.path.exists(path) else ""
+        if other and got:
+            want, got = no_mac(want), no_mac(got)
         ok = got == want
-        print(("PASS  " if ok else "FAIL  ") + f"{name}: {len(want.splitlines())} flows"
+        print(("PASS  " if ok else "FAIL  ") + f"{name}: {len(want.splitlines())} flows" + (f", as {other} has them" if other else "")
               + (f" ({'; '.join(cmds)})" if cmds else ""))
         if not ok:
             failures += 1
