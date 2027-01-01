@@ -36,7 +36,7 @@ and ovs-rtlpg with `make build/rtlsim`. Elsewhere: `RTLPG=` and `RTLSIM_OVS=`.
 
     make core       # no privilege: boot vs silicon, NIC, flows, resets, NIC ring, LACP, spanning tree's links, port status and speed, SFP cages, the web page's Ports tab (with node), crafted packets, holds
     make net        # sudo + Open vSwitch: Linux in netns, switching, two switches, IGMP vs silicon, a loop
-    make update     # sudo: a web update on a persistent flash, a power cut in it
+    make update     # sudo: a web update on a persistent flash, a power cut in it, and the settings after one
     make powercut   # a power cut at every step of a web install
     make flash      # the image matrix ($RTLSIM_IMAGES, RTLPlayground's make rtlsim-images)
     make vm         # the switch VM under QEMU
@@ -57,6 +57,12 @@ Its flash layout is the standard one (`lib/layout.py`): an update waits behind t
 image, so `net/test_update.py` gives it a chip of 1 MB, once it has seen that it takes
 none on the bench's 512 KB. A test of what a firmware hasn't got is skipped, and says so.
 
+An update is from `FW_IMAGE` to itself, unless `FW_OLD=` names another image, say the
+version that a switch has now. `make update FW_IMAGE=... FW_OLD=...` then saves a
+setting of every kind there, installs `FW_IMAGE` from its web page, and compares where
+each setting shows: the chip's registers and VLANs, the web pages, the console. It
+installs `FW_OLD` again after that, and compares once more.
+
 These tests are functional, not timing-faithful: rtlsim's flash and clock
 aren't the chip's. A pass says the logic and the flash contents are right, not
 that an update is safe on a real switch. The bench is the last gate.
@@ -66,7 +72,7 @@ that an update is safe on a real switch. The bench is the last gate.
 | Where | What |
 |---|---|
 | `lib/` | `paths.py` (where ovs-rtlpg and RTLPlayground are), `console.py` (what the firmware's console looks like: prompt, address, MAC, the switch-init write), `fwcli.py` (the two CLIs, and what a reply is; `test_fwcli.py` checks that), `waits.py` (waiting for a thing to happen, not for a time; `test_waits.py` is its own test) |
-| `fw/` | the boot against silicon, LACP, how soon spanning tree sees a changed link, what the firmware says of a port's link and what its speed and duplex setting does to it, when an SFP cage's port has one, a module of a speed that the firmware doesn't know, how the web page sets such a port's speed and whether it shows why a command was refused (its own script, run by node), how many addresses a port has learned, the NIC ring, the console ring, a long line typed at the console and one at its first prompt, what a restart forgets, control mode's holds |
+| `fw/` | the boot against silicon, LACP, how soon spanning tree sees a changed link, what the firmware says of a port's link and what its speed and duplex setting does to it, when an SFP cage's port has one, a module of a speed that the firmware doesn't know, how the web page sets such a port's speed and whether it shows why a command was refused (its own script, run by node), how many addresses a port has learned, the NIC ring, the console ring, a long line typed at the console and one at its first prompt, what a restart forgets, what an update leaves of the saved settings, control mode's holds |
 | `net/` | Linux against the firmware: TCP/IP, switching, thousands of hosts at once, spanning tree's port states, how soon it passes its news on, that it asks before it passes old news on and goes by what a neighbour says of itself, a cable that moves to another port, topologies, a spare cable between two switches, three switches in a row and in a ring with spanning tree (cables that fail, a root that is gone or gets a worse priority, also with bridges of Open vSwitch in the ring, a start with the cables in), IGMP, the port counters, BPDUs, LLDP and LACP frames, link aggregation, rate limits and storm control, port mirroring, settings that change while frames pass, a port switched off, an SFP cage that the firmware has off, a port that is down at its own end alone, loop detection, the random number in logins and DHCP, uIP hardening (crafted TCP packets), a saved MAC with ARP arriving at the boot, web update; `handmade.py` is the computer whose packets are made by hand; `hardware/` the same probes for a real switch |
 | `fabric/` | the flows the firmware's configurations compile to, against goldens |
 | `flash/` | installs, power cuts, the loader, standard to compact, PoE |

@@ -24,6 +24,7 @@ FW_IMAGE ?= $(firstword $(shell ls -t $(RTLPG)/output/$(FW_MACHINE)-compact/rtlp
 FW_BOOT_IMAGE ?= $(firstword $(shell ls -t $(RTLPG)/output/$(FW_MACHINE)-compact/rtlplayground-boot-v*-compact.bin 2>/dev/null))
 FW_BOARD ?=
 FWB = $(if $(FW_BOARD),--board $(FW_BOARD))
+# The version that an update to FW_IMAGE starts from, such as the one a switch has (update, powercut)
 FW_OLD ?= $(FW_IMAGE)
 
 # run each test in $(1), then fail if any did
@@ -91,9 +92,10 @@ net: need-image
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
 		"net/test_mirror.py $(FW_IMAGE)" "net/test_one_step.py $(FW_IMAGE)" "net/test_random.py $(FW_IMAGE)")
 
-# A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
+# A web update on a persistent flash, a power cut in the install (sudo; ~1.5
+# min); what it leaves of the saved settings, from FW_OLD and back (no sudo; ~1.5 min)
 update: need-image
-	$(PY) net/test_update.py $(FW_IMAGE) $(FWB)
+	$(call each,"net/test_update.py $(FW_IMAGE) $(FWB)" "fw/test_update_keeps.py $(FW_IMAGE) --old $(FW_OLD) $(FWB)")
 
 # A power cut at every step of a web install (no sudo; minutes, in parallel)
 powercut: need-image
