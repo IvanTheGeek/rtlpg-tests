@@ -4,9 +4,9 @@ not at all.
 
     net/test_stp_news.py IMAGE [--rtlsim build/rtlsim]
 
-One switch with spanning tree on. It sends a BPDU every 10 seconds, the longest there is. Host h1, on front port 1, speaks for a
-bridge on the way to the root, which says it again when the switch says something worse. h2, on front port 2, hears what the switch
-says.
+One switch with spanning tree on. It sends a BPDU every 8 seconds. Host h1, on front port 1, speaks for a
+bridge on the way to the root, which says it again when the switch says something worse. h2, on front port 2, speaks for one that
+hears what the switch says, and agrees to it.
 - The way to the root gets longer, and shorter. There is a better root. The switch gets a better priority than that, so it is
   the root itself, and then its old one back. h1's cable is pulled. By the standard (IEEE 802.1D-2004) the switch says each of
   these at once. RTLPlayground's firmware of 2026-12-29 says it with its next regular BPDU. In a ring the others go by the
@@ -19,8 +19,10 @@ says.
   round a ring. So the switch asks first: it says that it is the root itself, and h2 hears of the longer way when h1 has said it
   again. RTLPlayground's firmware of 2026-12-29 passes it on without that.
 - h2 has a better root, and a moment later no more. What h1 said before is void by then, by the standard, since the switch had
-  better news for h1. So the switch asks h1 again. That firmware goes by it for as long as a BPDU counts, 30 seconds here.
-The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 5 seconds.
+  better news for h1. So the switch asks h1 again. That firmware goes by it for as long as a BPDU counts, 24 seconds here.
+- h1 says that the way to some computer has changed, so that the others forget where they learned it, and a second later that one has
+  changed again. h2 hears of each at once. The standard's switch says the second one with its next regular BPDU, if at all.
+The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 4 seconds.
 Needs sudo; skipped without it.
 """
 import argparse, os, subprocess, sys, threading, time
@@ -36,8 +38,9 @@ failures = 0
 SWITCH, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24"}
 ROOT, BETTER, BEST = "400002eeeeee0000", "200002eeeeee0002", "000002eeeeee0003"	# a priority and an address each
 BRIDGE = {"1": "600002eeeeee0001", "2": "900002eeeeee0004"}		# the hosts' own
-PROPOSAL, AGREEMENT, DESIGNATED = 0x02, 0x40, 0x0c	# in a BPDU's flags; the last is what a port says that isn't on the way to the root
-HELLO, SOON = 10, 5				# seconds
+CHANGE, PROPOSAL, AGREEMENT, DESIGNATED = 0x01, 0x02, 0x40, 0x0c	# in a BPDU's flags; the last is what a port says that isn't on the way to the root
+ROOT_PORT = 0x08			# ... and this is what one says that is
+HELLO, SOON = 8, 4				# seconds
 SPARE = 7			# BPDUs: 6 are left from before the limit, and the last second has only begun
 # in a host's namespace: a line in is a frame to send. A line out for each BPDU that comes: when, its flags, root and cost
 WIRE = """
@@ -70,20 +73,27 @@ class Host:
         self.p = subprocess.Popen(["sudo", "-n", "ip", "netns", "exec", lab.host_ns(front), sys.executable, "-c", WIRE],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.p.stdout.readline()
-        self.bridge, self.heard, self.word = BRIDGE[front], [], None		# heard: when, flags, root, cost. word: what it said last
+        self.bridge, self.agrees = BRIDGE[front], front == "2"
+        self.heard, self.word = [], None		# heard: when, flags, root, cost. word: what it said last
         threading.Thread(target=self.hear, daemon=True).start()
 
     def hear(self):
         for line in self.p.stdout:
             when, flags, root, cost = line.split()
-            self.heard.append((float(when), int(flags), root, int(cost)))
-            if self.word and int(flags) & DESIGNATED == DESIGNATED and (root, int(cost)) > self.word[:2]:
+            flags, cost = int(flags), int(cost)
+            self.heard.append((float(when), flags, root, cost))
+            if self.word and flags & DESIGNATED == DESIGNATED and (root, cost) > self.word[:2]:
                 self.says(*self.word)
+            elif self.agrees and flags & PROPOSAL:
+                self.send(root, cost, AGREEMENT, ROOT_PORT)
 
     def says(self, root, cost, flags=0):
-        """A BPDU of a bridge that is so far from that root. It counts for 30 s"""
         self.word = root, cost, flags
-        b = "424203" "0000" "02" "02" f"{0x3c | flags:02x}{root}{cost:08x}{self.bridge}" "8001" "0000" "1600" "0a00" "0f00" "00"
+        self.send(root, cost, flags)
+
+    def send(self, root, cost, flags, role=DESIGNATED):
+        """A BPDU of a bridge that is so far from that root. It counts for three times the 8 s that it names"""
+        b = "424203" "0000" "02" "02" f"{0x30 | role | flags:02x}{root}{cost:08x}{self.bridge}" "8001" "0000" "1400" "0800" "0f00" "00"
         print(f"0180c2000000{self.bridge[4:]}{len(b) // 2:04x}{b}".ljust(120, "0"), file=self.p.stdin, flush=True)
 
     def hears(self, root, cost, flags=0, since=0):
@@ -102,19 +112,19 @@ def main():
     lab = Lab(a.image, name=f"w{os.getpid() % 100000}", hosts=HOSTS, rtlsim=a.rtlsim, console=True, stderr=open(os.devnull, "w"))
     hosts = {}
 
-    def news(what, change, root, cost):
+    def news(what, change, root, cost, flags=0):
         """How soon h2 hears of a change"""
         since, begun = len(hosts["2"].heard), time.monotonic()
         change()
-        when = until(lambda: hosts["2"].hears(root, cost, 0, since))
-        check(when and when - begun < SOON, f"{what}: h2 hears of it " + (f"after {when - begun:.1f} s" if when else "never"))
+        when = until(lambda: hosts["2"].hears(root, cost, flags, since), HELLO + SOON)
+        check(when and when - begun < SOON, f"{what}: h2 hears of it " + (f"after {when - begun:.1f} s" if when else f"not within {HELLO + SOON} s"))
 
     try:
         lab.start(attach=False)
         if not lab.console.expect(PROMPT, 60):
             raise RuntimeError("no prompt")
         fw, mac = fwcli.FwCli(fwcli.console_sender(lab.console)), boot_mac(lab.console).replace(":", "")
-        fw.config(f"ip {SWITCH}", "stp maxage 22", f"stp hello {HELLO}", "stp on")
+        fw.config(f"ip {SWITCH}", f"stp hello {HELLO}", "stp on")
         lab.attach()
         hosts.update({f: Host(lab, f) for f in HOSTS})
         h1, h2 = hosts["1"], hosts["2"]
@@ -164,6 +174,11 @@ def main():
             h2.says(h2.bridge, 0)
         asks_first("the way gets longer", longer, 100000)
         news("a shorter one again", lambda: h1.says(BETTER, 50), BETTER, port + 50)
+        until(lambda: (time.monotonic() - regular[-1]) % HELLO < 1)		# the next regular BPDU is far off
+        for what in "the way to a computer has changed", "and again a second later":
+            news(what, lambda: h1.send(BETTER, 50, CHANGE), BETTER, port + 50, CHANGE)
+            time.sleep(1)
+
         asks_first("h2 had a better root for a moment", better_for_a_moment, 50)
 
         fw.config("stp txhold 1")
