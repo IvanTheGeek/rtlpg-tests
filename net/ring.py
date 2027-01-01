@@ -31,7 +31,10 @@ s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
 s.bind((sys.argv[1], 3))
 def hear():
     while True:
-        f, a = s.recvfrom(2048)
+        try:
+            f, a = s.recvfrom(2048)
+        except OSError:				# once, when the cable is pulled at this end
+            continue
         if f[:6].hex() == "0180c2000000":
             print(int(a[2] == socket.PACKET_OUTGOING), f[21], int.from_bytes(f[22:30], "big"), flush=True)
 print("ready", flush=True)
