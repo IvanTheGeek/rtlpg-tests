@@ -11,7 +11,8 @@ enough of a browser here (PAGE), and everything it asks goes to the switch.
 - the port has a link at that speed, with a cable whose other end has it too,
   the other cage's port keeps its own, and "auto" has the first at 10G again;
 - where the switch refuses a command, the page shows why. The test answers
-  there in the switch's place.
+  there in the switch's place. A board without a cage has that only, in the row
+  of its first port.
 
 Skipped without node, and on an object-model image, whose page is another one.
 """
@@ -76,7 +77,7 @@ function start({ script, html, port, speed }) {
   page.window = page;
   vm.runInNewContext(script, page);
   const since = Date.now(), wait = setInterval(() => {
-    const row = ids.ptable.tBodies[0].rows.find(r => r.kids[0].textContent.startsWith(port + " "));
+    const row = ids.ptable.tBodies[0].rows.find(r => r.kids[0].textContent.split(" ")[0] === port);		// "9 (SFP)", "1"
     if (!row) return Date.now() - since > 30000 && say({ said: "(the tab has no row for port " + port + ")" });
     clearInterval(wait);
     const choice = row.all("select")[0];
@@ -181,7 +182,9 @@ def main():
             return {f: v.get(f"state.port.{f}.speed") if v.get(f"state.port.{f}.link") == "up" else "down" for f in cages}
         all_up = dict.fromkeys(cages, "10g")
         got = links()
-        check(got == all_up, f"a 10G module in every cage, and a cable with 10G: links {got}")
+        if cages:
+            check(got == all_up, f"a 10G module in every cage, and a cable with 10G: links {got}")
+        front = ports[0]["front"]		# without a cage
         for front, (_, phys) in sorted(cages.items()):
             b.link(phys, True, "1g")
             sent, said = web.choose(front, "1g")
