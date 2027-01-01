@@ -43,13 +43,15 @@ s.setsockopt(socket.SOL_SOCKET, 33, 1 << 24)	# SO_RCVBUFFORCE
 s.bind((sys.argv[1], 3))
 print("ready", flush=True)
 for line in sys.stdin:
-    try:
-        for _ in range(100000):		# a loop's frames would never end
+    for _ in range(100000):		# a loop's frames would never end
+        try:
             f, a = s.recvfrom(2048, socket.MSG_DONTWAIT)
-            if a[2] != socket.PACKET_OUTGOING:
-                print(f[:14].hex())
-    except BlockingIOError:
-        pass
+        except BlockingIOError:
+            break
+        except OSError:			# once, when the cable is pulled at this end
+            continue
+        if a[2] != socket.PACKET_OUTGOING:
+            print(f[:14].hex())
     print(flush=True)
 """
 
