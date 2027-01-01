@@ -587,6 +587,12 @@ def state_paths(case):
     links = "\n<new link: 0000020000, was 0000000001>\n\n<new link: 0000020001, was 0000020000>\n"
     c("P15", _link_first(old) == old and _link_first(new) == old and _link_first(lone) == lone and _link_first(links) == links,
       "console: an SFP event and its link change in either order read as one, link first; nothing else moves")
+    m, w = surface("web /counters.json?port=3")
+    words = [f'"0x{k + 1:x}"' for k in range(55)]
+    o, o55, o54 = (old_side(w, m, f"HTTP/1.1 200 OK\n\n[{','.join(words[:k])}]") for k in (52, 55, 54))
+    nw, nw55 = (new_side(w, m, "\n".join(f"state.port.3.mib.{k} {k + 1}" for k in range(n)) + "\nok") for n in (52, 55))
+    c("P16", o == o55 == nw == nw55 and o.count("\n") == 51 and "state.port.3.mib.51 52" in o and "54 counters" in o54,
+      f"counters.json: a port's 52, and not the next one's three that an image may show after them ({o54!r})")
     return fails
 
 

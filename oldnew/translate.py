@@ -1436,20 +1436,25 @@ def _traffic(d, v, rest, m, r):
 page(r"/traffic\.json", Read("state.mib", ["state.port.#.(link|speed|tx_good|tx_bad|rx_good|rx_bad|macs)"], _json(_traffic),
                              post=_no_speed_down))
 
+COUNTERS = 52		# a port has as many: index 52 to 54 are the next port's first three
+
+
 def _counters(d, v, rest, m, r):
-    """/counters.json?port=N: the 55 STAT indexes, each "0x" + hex: as
+    """/counters.json?port=N: the 52 STAT indexes, each "0x" + hex: as
     state.port.N.mib.K holds them (P5-5), the raw 64-bit word of index K
-    (the names are schema.js's)."""
+    (the names are schema.js's). An image that shows 55 has the next
+    port's there, which aren't this one's to compare."""
     n = m[1]
-    if not isinstance(d, list) or len(d) != 55:
-        rest.append(f"{len(d) if isinstance(d, list) else type(d).__name__} counters, not 55")
+    if not isinstance(d, list) or len(d) not in (COUNTERS, 55):
+        rest.append(f"{len(d) if isinstance(d, list) else type(d).__name__} counters, not {COUNTERS} or 55")
         return
-    for k, x in enumerate(d):
+    for k, x in enumerate(d[:COUNTERS]):
         v[f"state.port.{n}.mib.{k}"] = str(int(x, 16))
 
 
 page(r"/counters\.json\?port=(\d+)", Read("state.mib", ["state.port.#.mib.*"], _json(_counters),
-                                          gets=lambda m, r, o: [f"get state.port.{m[1]}.mib"]))
+                                          gets=lambda m, r, o: [f"get state.port.{m[1]}.mib"],
+                                          narrow=lambda p, x, m, r: x if int(p.rsplit(".", 1)[1]) < COUNTERS else None))
 
 STP_F = {"enabled": 0x01, "filter": 0x20}
 
