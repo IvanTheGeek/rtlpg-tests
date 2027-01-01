@@ -518,6 +518,9 @@ def state_paths(case):
             "state.sfp.1.ddm.status": "rx_los,tx_fault", "state.sfp.1.part": "SFP-10G-SR", "state.sfp.1.rev": "1.0"}
     c("P6", all(v.get(k) == x for k, x in want.items()), "sfp: the DDM words raw, V and mW (P5-4), the status bits, "
       f"the ID split at its widths ({ {k[12:]: v.get(k) for k in want if v.get(k) != want[k]} or 'all as wanted'})")
+    v, _ = w.parse("sfp\n\nPort 9 - Rate: 0d  Encoding: 01\nRTLSIM          SFP-1G-SX       1.0 \nOptions: 00\n> ", m, BOARD)
+    c("P6", v.get("state.sfp.1.rate_mbps") == "1300" and v.get("state.sfp.1.part") == "SFP-1G-SX",
+      f"sfp: a cage named by its port, as RTLPlayground's own firmware says it ({v.get('state.sfp.1.rate_mbps')})")
     m, w = surface("web /ports.json")
     v, _ = w.parse('HTTP/1.1 200 OK\n\n[{"port":9,"name":"","isSFP":true,"enabled":true,"sfp_options":"0x58",'
                    '"sfp_temp":"0x2380","sfp_vcc":"0x80e8","sfp_txbias":"0x0bb8","sfp_txpower":"0x178a","sfp_rxpower":"0x0f8d",'
