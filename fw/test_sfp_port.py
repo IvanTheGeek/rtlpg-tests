@@ -19,7 +19,9 @@ the start, with 10G at its other end. For each cage in turn:
 - one for each speed, and a cable whose other end has the speed that the module
   is made for: a link, at that speed. A firmware that takes a module for another
   kind has none.
-The other cage's port stays as it is meanwhile.
+The other cage's port stays as it is meanwhile. And a speed that there isn't:
+RTLPlayground's own firmware answers how its command goes, which has to have the
+command's name and every speed that it takes.
 
 An image for another revision of a board, whose cages are wired otherwise,
 never finds the modules, and fails here: their SerDes stay off.
@@ -121,6 +123,10 @@ def main():
                 b.advance(b.now + 1_000_000)
             check(got == {sp: {**none, s: sp} for sp in SPEEDS}, f"a module for each speed, and the same at the other end: a link at that speed {got}")
             b.link(phys, True, "10g")
+        said = fw.send(f"sfp {front} 5g")
+        if "Usage" in said:
+            check(re.search(r"\bsfp \[", said) and all(x in said for x in (*SPEEDS, "auto")),
+                  f"a speed that there isn't: the answer says how sfp goes, with every speed that it takes {said!r}")
     finally:
         b.close()
     print("test_sfp_port: " + ("ALL PASS" if not failures else f"{failures} FAILED"))
