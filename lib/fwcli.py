@@ -17,7 +17,7 @@ send(line) is the test's own console: the tests drive several kinds
 
 A test that goes on without a setting it asked for fails later, or not at
 all. So it ends right there if the firmware refuses one (Refused) or doesn't
-answer (NoAnswer).
+answer (NoAnswer). For what not every image has, there is takes().
 """
 import json, os, re, sys
 
@@ -99,6 +99,14 @@ class FwCli:
             if translate.refused(out[-1]):
                 raise Refused(f"fwcli: {x!r}: {out[-1].strip()}")
         return out
+
+    def takes(self, *old):
+        """config(), for what not every image has: False if this one says no."""
+        try:
+            self.config(*old)
+        except Refused:
+            return False
+        return True
 
     def cmd(self, line):
         """One old line, for a test that mixes settings with commands both
