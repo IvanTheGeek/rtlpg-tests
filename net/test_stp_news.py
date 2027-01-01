@@ -20,6 +20,8 @@ hears what the switch says, and agrees to it.
   again. RTLPlayground's firmware of 2026-12-29 passes it on without that.
 - h2 has a better root, and a moment later no more. What h1 said before is void by then, by the standard, since the switch had
   better news for h1. So the switch asks h1 again. That firmware goes by it for as long as a BPDU counts, 24 seconds here.
+- h1 says that the way to some computer has changed, so that the others forget where they learned it, and a second later that one has
+  changed again. h2 hears of each at once. The standard's switch says the second one with its next regular BPDU, if at all.
 The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 4 seconds.
 Needs sudo; skipped without it.
 """
@@ -36,7 +38,7 @@ failures = 0
 SWITCH, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24"}
 ROOT, BETTER, BEST = "400002eeeeee0000", "200002eeeeee0002", "000002eeeeee0003"	# a priority and an address each
 BRIDGE = {"1": "600002eeeeee0001", "2": "900002eeeeee0004"}		# the hosts' own
-PROPOSAL, AGREEMENT, DESIGNATED = 0x02, 0x40, 0x0c	# in a BPDU's flags; the last is what a port says that isn't on the way to the root
+CHANGE, PROPOSAL, AGREEMENT, DESIGNATED = 0x01, 0x02, 0x40, 0x0c	# in a BPDU's flags; the last is what a port says that isn't on the way to the root
 ROOT_PORT = 0x08			# ... and this is what one says that is
 HELLO, SOON = 8, 4				# seconds
 SPARE = 7			# BPDUs: 6 are left from before the limit, and the last second has only begun
@@ -110,11 +112,11 @@ def main():
     lab = Lab(a.image, name=f"w{os.getpid() % 100000}", hosts=HOSTS, rtlsim=a.rtlsim, console=True, stderr=open(os.devnull, "w"))
     hosts = {}
 
-    def news(what, change, root, cost):
+    def news(what, change, root, cost, flags=0):
         """How soon h2 hears of a change"""
         since, begun = len(hosts["2"].heard), time.monotonic()
         change()
-        when = until(lambda: hosts["2"].hears(root, cost, 0, since), HELLO + SOON)
+        when = until(lambda: hosts["2"].hears(root, cost, flags, since), HELLO + SOON)
         check(when and when - begun < SOON, f"{what}: h2 hears of it " + (f"after {when - begun:.1f} s" if when else f"not within {HELLO + SOON} s"))
 
     try:
@@ -172,6 +174,11 @@ def main():
             h2.says(h2.bridge, 0)
         asks_first("the way gets longer", longer, 100000)
         news("a shorter one again", lambda: h1.says(BETTER, 50), BETTER, port + 50)
+        until(lambda: (time.monotonic() - regular[-1]) % HELLO < 1)		# the next regular BPDU is far off
+        for what in "the way to a computer has changed", "and again a second later":
+            news(what, lambda: h1.send(BETTER, 50, CHANGE), BETTER, port + 50, CHANGE)
+            time.sleep(1)
+
         asks_first("h2 had a better root for a moment", better_for_a_moment, 50)
 
         fw.config("stp txhold 1")
