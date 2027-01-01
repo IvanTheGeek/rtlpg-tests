@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first thirty-one fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first thirty-two fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -15,6 +15,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_lag.py`: link aggregation, static and by LACP, between two switches and with a Linux bond | `lag` | |
 | `net/test_lag.py` too: with one cable of a LAG pulled, the switch still knows who is behind it, and with both no longer. With LACP, which takes that port out of the LAG, a frame for a host that says nothing still arrives | `lag-link-down`, on top of `lag` | |
 | `net/test_spare_cable.py`: two switches with two cables between them and spanning tree on: what the switch sends by itself leaves by the working cable alone, and the spare one takes over. And `oldnew`'s `config` scenario waits up to 10 s for an answer that comes later than before, since `stp on` holds the page's own port too | `spare-cable` | |
+| `net/test_spare_cable.py` too: LLDP and LACP, which leave by the blocked cable as well, don't make the neighbour look for the switch there, and each port sends them and its BPDUs from an address of its own. The object-model firmware (`8f35283`), the compact one (`ac0a300`) and RTLPlayground's `main` (`f4344c5`) fail 3 of the 12 checks: theirs come from the switch's own address, and a computer behind the neighbour loses the switch for seconds. The branches `port-own-address` and `crossbar-port-own-address` of [IvanTheGeek/firmware](https://github.com/IvanTheGeek/firmware) mend it | `own-address`, on top of `spare-cable` | |
 | `net/test_three_switches.py`: three switches in a row with spanning tree on: whichever end is the root, the other one stays in reach | `three-switches` | |
 | `net/test_ring.py`: three switches in a ring with spanning tree on. It keeps one cable shut, and opens it when another one fails: no frame goes round, none comes twice, and everyone reaches everyone each time. The object-model firmware (`8f35283`), the compact one (`ac0a300`) and RTLPlayground's `main` (`7650269`) fail 4 to 8 of its 42 checks: a port that is shut for a change keeps the addresses that it learned, so that a switch looks for a silent host behind it, which the branch `crossbar-stp-clear-shut-ports` of [IvanTheGeek/firmware](https://github.com/IvanTheGeek/firmware) mends; and a port that was the way to the root a moment ago stays shut for up to 15 s though it is needed, which `crossbar-stp-old-root-port` mends | `ring`, on top of `three-switches` | |
 | `net/test_ring.py` too: a pulled cable costs nobody in the ring more than 0.3 s. The same three firmwares look at their links once a second, so it is up to a second with them, which the branch `crossbar-stp-link-at-once` mends. It needs the simulator's `cable-both-ends`, without which the far end can see a pulled cable a quarter of a second late | `ring-quick`, on top of `ring-ovs` | |
