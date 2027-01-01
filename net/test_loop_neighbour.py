@@ -62,9 +62,7 @@ def main():
         net.start(ready=PROMPT, after_boot=addresses)
         time.sleep(1)
         check(ping(), "h1 on a reaches h2 on b across the cable")
-        for sw in "ab":
-            fw[sw].config("loop on")
-        if not all(reg(fw[sw], "106c") & 1 for sw in "ab"):	# RLDP's enable bit
+        if not all(fw[sw].takes("loop on") for sw in "ab"):
             print("loop_neighbour: the image has no loop detection, skipped")
             return 0
         said, end = {sw: [] for sw in "ab"}, time.time() + WATCH

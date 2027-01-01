@@ -29,7 +29,7 @@ from waits import settled, until
 failures = 0
 SW_IP, H1_IP, H2_IP = "192.168.2.2", "192.168.2.11", "192.168.2.12"
 PHYS = {"3": 6, "4": 7}		# fronts 3 and 4 on the SWGT024 board
-MSTP_STATES, RLDP_CTRL, RLDP_LOOPED = "5310", "106c", "1090"
+MSTP_STATES, RLDP_LOOPED = "5310", "1090"
 
 # In a host's namespace: one broadcast with this word in it, and the copies of "one" that have come when stdin ends, a thousand
 # at most, with a line for each "end", or if there is none for a minute. The EtherType is one for local use; 0x88b5, the other,
@@ -136,8 +136,7 @@ def main():
         net.start(ready=PROMPT, after_boot=address)
         net.link("a.3", False)
         until(lambda: all(fw.read("stat").get(f"state.port.{f}.link") == "down" for f in PHYS))
-        fw.config("loop on")
-        if not reg(fw, RLDP_CTRL) & 1:
+        if not fw.takes("loop on"):
             print("loop: the image has no loop detection, skipped")
             return 0
         check(says(net, cable(True), rb"Loop: port 3 to port 4, blocking port 4"),

@@ -412,9 +412,7 @@ def conversations(b):
 
 
 def loop_probes(b):
-    b.fw.config("loop on")
-    m = re.search(r"VAL: 0x([0-9a-f]+)", b.fw.send("regget 106c"))
-    if not m or not int(m[1], 16) & 1:
+    if not b.fw.takes("loop on"):
         print("no loop detection in this image: its probes are left out")
         return
     b.fw.config("mirror 3 2r", "vlan 10 1 2", "pvid 2 10")

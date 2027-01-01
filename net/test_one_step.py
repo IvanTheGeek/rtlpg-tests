@@ -33,9 +33,10 @@ failures = 0
 SW_IP, HOSTS = "192.168.2.2", {"1": "192.168.2.11/24", "2": "192.168.2.12/24", "3": "192.168.2.13/24"}
 PAUSE = 0.003
 STATES, PORT_1 = 0x5310, 2 * 4		# MSTP_STATES, and front port 1's two bits there: physical 4 on the SWTG024AS
+LOOPS = "loop detection"		# not every image has it
 SETTINGS = [("port 1's frames copied to port 4, too", "mirror 4 1", "mirror off"), ("port 2's copied to port 1", "mirror 1 2t", "mirror off"),
             ("port 1 off", "port 1 off", "port 1 on"), ("ports 1 and 4 a group", "lag 1 1 4", "lag 1 d"), ("a VLAN for ports 1 and 4", "vlan 10 1 4", "vlan 10 d"),
-            ("port 1 isolated", "isolate 1 4", "isolate 1 off"), ("IGMP snooping", "igmp on", "igmp off"), ("loop detection", "loop on", "loop off"),
+            ("port 1 isolated", "isolate 1 4", "isolate 1 off"), ("IGMP snooping", "igmp on", "igmp off"), (LOOPS, "loop on", "loop off"),
             ("a limit for port 1", "bw out 1 0100", "bw out 1 off"), ("one for port 2 that is never reached", "bw out 2 4000", "bw out 2 off"),
             ("one for port 3's broadcasts, never reached", "storm 3 bcast 9000 pps", "storm 3 bcast off")]
 # as root, from one host's namespace to another's: a frame each millisecond, by turns to all and to that host alone. Each has a sender's IP of its
@@ -187,6 +188,9 @@ def main():
         check(lab.console.expect(PROMPT, 60), "boots to the prompt")
         fw = fwcli.FwCli(fwcli.console_sender(lab.console))
         fw.config(f"ip {SW_IP}")
+        settings = [s for s in SETTINGS if s[0] != LOOPS or fw.takes(s[1], s[2])]
+        if settings != SETTINGS:
+            print(f"no {LOOPS} in this image: it is left out")
         line = Line(os.path.join(lab.dir, "slow.sock"), lab.sock)
         lab.sock = line.path
         lab.attach()
@@ -205,10 +209,10 @@ def main():
         got.append(wrong(opened))
         check(got == ["", ""] and is_closed != is_open == rules(), f"spanning tree closes port 1, and opens it: all of them {got}")
         got = {}
-        for name, there, back in SETTINGS:
+        for name, there, back in settings:
             got[name] = [wrong(there), rules() != is_open, wrong(back, lambda: in_force("1")), rules() == is_open]
         got = {name: g for name, g in got.items() if g != ["", True, "", True]}
-        check(not got, f"{len(SETTINGS)} other settings, there and back: each changes the rules, and all of them {got or ''}")
+        check(not got, f"{len(settings)} other settings, there and back: each changes the rules, and all of them {got or ''}")
         got = wrong(line.cut)
         check(not got and rules() == is_open, f"Open vSwitch connects anew, and still has the rules: all of them {got}")
 

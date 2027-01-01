@@ -9,7 +9,7 @@
 - What FwCli types for an image with the old commands, and for one with the
   object model.
 - That a test ends with an error, which says why, if the firmware doesn't
-  answer or refuses a setting.
+  answer or refuses a setting, unless it asks takes().
 
     python3 lib/test_fwcli.py
 
@@ -111,9 +111,12 @@ def types():
         why = error(fwcli.Refused, fw.config, "pvid 2 9999", "pvid 3 10")
         check("0-4094" in why and typed == [first], f"{name}: a setting that is refused is an error, and nothing is typed after it {why!r} {typed}")
         check("0-4094" in error(fwcli.Refused, fw.cmd, "pvid 2 9999"), f"{name}: by cmd(), too")
+        got = fw.takes("pvid 2 9999"), fw.takes("pvid 2 10")
+        check(got == (False, True), f"{name}: takes() says whether it was, and goes on {got}")
         fw, typed = image(says, None)
         why = error(fwcli.NoAnswer, fw.config, "pvid 2 10")
         check("pvid" in why and len(typed) == 1, f"{name}: no answer is an error {why!r} {typed}")
+        check("pvid" in error(fwcli.NoAnswer, fw.takes, "pvid 2 10"), f"{name}: for takes(), too")
 
 
 def main():
