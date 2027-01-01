@@ -42,6 +42,16 @@ and ovs-rtlpg with `make build/rtlsim`. Elsewhere: `RTLPG=` and `RTLSIM_OVS=`.
 Every test of a tier runs, and the tier fails if any did. `ci/run.sh RTLPG OVS [TIER...]`
 is what RTLPlayground's CI runs.
 
+The firmware of [RTLPlayground](https://github.com/RTLPlayground/firmware) itself
+runs here too, as it is built there. It has the old commands and no loader, so there
+is no boot image to name:
+
+    make core net update vm FW_IMAGE=.../rtlplayground-v0.1.0-SWGT024_V2_0_UNMANAGED.bin FW_BOOT_IMAGE=
+
+Its flash layout is the standard one (`lib/layout.py`): an update waits behind the
+image, so `net/test_update.py` gives it a chip of 1 MB, once it has seen that it takes
+none on the bench's 512 KB. A test of what a firmware hasn't got is skipped, and says so.
+
 These tests are functional, not timing-faithful: rtlsim's flash and clock
 aren't the chip's. A pass says the logic and the flash contents are right, not
 that an update is safe on a real switch. The bench is the last gate.
