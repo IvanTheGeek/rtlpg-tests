@@ -46,12 +46,12 @@ def plugged_in(a):
             c.close()
 
 
-def ping():
+def ping(data=b""):
     """The frame of a ping to the switch, and what tells the answer to it from
     that to any other one."""
-    echo = struct.pack("!BBHHH", 8, 0, 0, 0x1234, next(numbers))
+    echo = struct.pack("!BBHHH", 8, 0, 0, 0x1234, next(numbers)) + data
     return (eth(test_nic.SWITCH_MAC, 0x0800, ipv4(1, echo[:2] + struct.pack("!H", 0xffff ^ csum(echo)) + echo[4:])),
-            lambda f: f[12:14] == b"\x08\x00" and f[23] == 1 and f[34] == 0 and f[38:42] == echo[4:])
+            lambda f: f[12:14] == b"\x08\x00" and f[23] == 1 and f[34] == 0 and f[38:42] == echo[4:8])
 
 
 def answers(p):
