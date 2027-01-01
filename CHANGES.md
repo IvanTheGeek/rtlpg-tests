@@ -58,6 +58,7 @@ the simulator's `main`, which is what they are for.
 | `fw/test_boot.py` waits for the module's diagnostics too: on a busy machine it failed 25 times of 40 | `test-boot-ddm` | |
 | `fw/test_boot.py` hears all of the older firmware's `sfp` reply: it failed on right answers, at random with two SFP cages and always with one | `test-boot-waits` | |
 | RTLPlayground's own firmware goes through these tests, too. It has the standard flash layout (`lib/layout.py`), names a cage by its port, and comes with its saved settings, where `fw/test_boot.py`, `vm/test_vm.py` and the `sfp` of `lib/fwcli.py` knew only the fork's ways. `net/test_update.py` installs an update on a chip of 1 MB, after the firmware has refused it on one of 512 KB, and `flash/test_boot0.py` is skipped. Four tests failed there with nothing wrong in the firmware | `standard-layout`, on top of `sfp-link`, `update-confirm`, `test-boot-ddm` and `test-boot-waits` | |
+| `fw/test_sfp_port.py`: RTLPlayground's own firmware answers a wrong `sfp` line with how the command goes, by its name and with every speed that it takes. Its `main` (`f4344c5`) fails that: it says `tsfp`, and leaves out `100m` and `auto` | `sfp-usage`, on top of `sfp-speed` | |
 | `fabric/golden`: the 8x's IGMP flows are today's, as the SWGT024's; `make core` failed there | `flow-goldens-8x` | |
 | `fabric/golden`: expected flows for four more boards | `flow-goldens-more`, on top of `flow-goldens-8x` | |
 
