@@ -16,6 +16,9 @@ and state.lag in place of lacp show):
   short timeout, 4 s) and takes both ports out of the trunk.
 - The partner speaks again: the trunk comes back.
 - One member's link goes down: the trunk keeps the other; up again, both.
+- The same, just as a LACPDU has come in there. The firmware sees to the link
+  first and to the LACPDU then, which must not bring the port back into the
+  trunk: it would stay there, without a link, until the timeout.
 
 The run is twice; both transcripts must be the same.
 """
@@ -140,7 +143,8 @@ def session(a):
         out, lag, ports = show_(b)
         log.append(out)
         f["back"] = lag.groups() if lag else None
-        # one member's link goes down, and up again
+        # one member's link goes down, half a second after the partner's last LACPDUs, and up again
+        b.advance(b.now // 1_000_000 * 1_000_000 + 1_500_000)
         b.link(pb, False)
         b.advance(b.now + 2_000_000)
         out, lag, ports = show_(b)
@@ -151,6 +155,13 @@ def session(a):
         out, lag, ports = show_(b)
         log.append(out)
         f["flap_up"] = lag.groups() if lag else None
+        # and down just as one has come in
+        partner.send(pb)
+        b.link(pb, False)
+        b.advance(b.now + 2_000_000)
+        out, lag, ports = show_(b)
+        log.append(out)
+        f["down_late"] = lag.groups() if lag else None
         f["member_bits"] = (1 << pa, 1 << pb)
         f["frames"] = sorted((p, k, n) for (p, k), n in b.frames.items() if k == "lacp")
         f["partner_sys"] = partner.sys.hex()
@@ -185,6 +196,8 @@ def main():
     down = int(f["flap_down"][2], 16) if f["flap_down"] else -1
     check(down != -1 and bin(down).count("1") == 1, f"a member's link down: the trunk keeps the other port only ({f['flap_down']})")
     check(f["flap_up"] and bin(int(f["flap_up"][2], 16)).count("1") == 2, f"and up again: both members ({f['flap_up']})")
+    late = int(f["down_late"][2], 16) if f["down_late"] else -1
+    check(late != -1 and bin(late).count("1") == 1, f"down again just as a LACPDU has come in: the trunk keeps the other port only ({f['down_late']})")
     g, log2 = session(a)
     check(f == g and log == log2, "the same run twice")
     print(f"test_lacp: {'ALL PASS' if not failures else f'{failures} FAILED'}")
