@@ -5,7 +5,8 @@
 
 The tap must exist (ip tuntap add dev TAP mode tap); run it in the network
 namespace the tap is in, as root. Frames on the socket are QEMU -netdev
-stream framed: a 4-byte big-endian length, then the frame.
+stream framed: a 4-byte big-endian length, then the frame. It prints a line
+when it has the tap: an rtlsim started from then on has its peer at once.
 """
 import fcntl, os, select, socket, struct, sys, time
 
@@ -18,12 +19,13 @@ def main():
     t = os.open("/dev/net/tun", os.O_RDWR)
     fcntl.ioctl(t, TUNSETIFF, struct.pack("16sH", tap.encode(), IFF_TAP | IFF_NO_PI))
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    for _ in range(200):
+    print(f"tapbridge: on {tap}", flush=True)
+    for _ in range(5000):
         try:
             s.connect(path)
             break
         except OSError:
-            time.sleep(0.05)
+            time.sleep(0.002)
     else:
         sys.exit(f"tapbridge: cannot connect to {path}")
     buf = b""
