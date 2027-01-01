@@ -58,7 +58,8 @@ def hear():
             f, a = s.recvfrom(2048)
         except OSError:		# the cable is out
             return
-        if a[2] != socket.PACKET_OUTGOING and f[:6].hex() == "0180c2000000":
+        # what the switch says, and not the other host, whose BPDUs an rtlsim without trap-reserved-frames passes on
+        if a[2] != socket.PACKET_OUTGOING and f[:6].hex() == "0180c2000000" and f[6:9].hex() != "02eeee":
             print(time.monotonic(), f[21], f[22:30].hex(), int.from_bytes(f[30:34], "big"), flush=True)
 threading.Thread(target=hear, daemon=True).start()
 print("ready", flush=True)
