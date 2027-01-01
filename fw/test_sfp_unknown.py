@@ -56,6 +56,9 @@ def main():
     a = ap.parse_args()
     ports = json.load(open(a.board or os.path.join(paths.OVS, "boards/swgt024_v2_0_unmanaged.json")))["ports"]	# rtlsim's default
     cages = {p["sfp"]["slot"]: (p["phys"], p["front"]) for p in ports if "sfp" in p}
+    if not cages:
+        print("test_sfp_unknown: SKIPPED (this board has no cage)")
+        return 0
     ten_g = module()
     b = Bench(a.image, board=a.board, rtlsim=a.rtlsim)
 
