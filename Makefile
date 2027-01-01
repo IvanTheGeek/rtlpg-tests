@@ -39,7 +39,7 @@ need-image:
 
 # The harness's own tests, no rtlsim
 unit:
-	$(call each,oldnew/test_known.py oldnew/test_translate.py oldnew/test_bench.py lib/test_waits.py)
+	$(call each,oldnew/test_known.py oldnew/test_translate.py oldnew/test_bench.py lib/test_fwcli.py lib/test_waits.py)
 
 # No privilege, no image matrix: the boot against silicon, the NIC, L2
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, what the

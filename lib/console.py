@@ -25,11 +25,11 @@ DEFAULT_IP = "192.168.10.247"
 SWITCH_INIT = ["--switch-init", "632c:1f0000"]
 
 
-def switch_ip(console, timeout=10):
+def switch_ip(console):
     """The firmware's management address, from its CLI (lib/fwcli.py: either
     firmware's), so a test works whatever address the image carries."""
     import fwcli
-    return fwcli.FwCli(fwcli.console_sender(console, timeout)).read("ip").get("state.mgmt.ip") or DEFAULT_IP
+    return fwcli.FwCli(fwcli.console_sender(console)).read("ip").get("state.mgmt.ip") or DEFAULT_IP
 
 
 def peer_ip(switch_ip):

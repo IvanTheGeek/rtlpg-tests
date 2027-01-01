@@ -84,11 +84,8 @@ class VM:
                 return True
         return False
 
-    def cli(self, cmd):
-        start = len(self.log)
-        self.c.sendall(cmd.encode() + b"\r")
-        self.expect(PROMPT, 10)
-        return self.log[start:].decode(errors="replace")
+    def send(self, line):
+        self.c.sendall(line.encode() + b"\r")
 
     def close(self):
         self.p.terminate()
@@ -116,7 +113,7 @@ def main():
             print(open(os.path.join(d, "linux.log"), errors="replace").read()[-1500:])
             return 1
         first = vm.log
-        fw = fwcli.FwCli(vm.cli)
+        fw = fwcli.FwCli(fwcli.console_sender(vm))
         t, sfp = time.time(), {}
         while time.time() - t < 30 and sfp.get("state.sfp.1.ready") != "on":	# the module's EEPROM read
             time.sleep(1)
@@ -149,14 +146,14 @@ def main():
               "a unicast from port 1 to a MAC learned on port 2 is switched there")
         if fw.om:	# the object model writes nothing until a save
             fw.config("hostname vm-test")
-            saved = "\nok" in vm.cli("save")
+            saved = "\nok" in fw.send("save")
             time.sleep(1)	# rtlsim writes flash.bin back within 50 ms (tools/vm/README.md)
         vm.close()
 
         vm = VM(a.image, data, d, nics=5)
         up = vm.expect(PROMPT, 90)
         if fw.om:
-            name = fwcli.FwCli(vm.cli, om=True).read("hostname").get("sys.hostname") if up else None
+            name = fwcli.FwCli(fwcli.console_sender(vm), om=True).read("hostname").get("sys.hostname") if up else None
             why = [w for w, bad in (("first boot saved a hostname", not saved),
                                     (f"second boot has it ({name!r})", name != "vm-test"),
                                     ("second boot's prompt", not up)) if bad]
