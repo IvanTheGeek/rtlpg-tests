@@ -22,6 +22,11 @@ hears what the switch says, and agrees to it.
   better news for h1. So the switch asks h1 again. That firmware goes by it for as long as a BPDU counts, 24 seconds here.
 - h1 says that the way to some computer has changed, so that the others forget where they learned it, and a second later that one has
   changed again. h2 hears of each at once. The standard's switch says the second one with its next regular BPDU, if at all.
+- h1 is the root itself, and then gets a worse priority than the switch's. h2 knew another way to h1, and goes on about the old
+  priority, as a bridge of Open vSwitch does. h1 knows better, so the switch doesn't tell h1 of its old one. RTLPlayground's firmware
+  of 2026-12-29 does, and so the old news goes round a ring.
+- h1 is on the way to the root again. Then it says that its own way is by the switch. So what it said before is void, and the switch is
+  the root itself. That firmware goes by it for 24 seconds more.
 The changes begin right after a regular BPDU, so whoever waits for the next one needs more than 4 seconds.
 Needs sudo; skipped without it.
 """
@@ -180,6 +185,24 @@ def main():
             time.sleep(1)
 
         asks_first("h2 had a better root for a moment", better_for_a_moment, 50)
+
+        own, worse = (prio + h1.bridge[4:] for prio in ("2000", "e000"))
+        h1.bridge = own
+        news("h1 is the root itself", lambda: h1.says(own, 0), own, port)
+        h2.says(own, port + 30000)
+        since, h1.bridge = len(h1.heard), worse
+        news("h1 gets a worse priority, and the switch is the root", lambda: h1.says(worse, 0), "8000" + mac, 0)
+        time.sleep(2)
+        told = sum(root == own for _, _, root, _ in h1.heard[since:])
+        check(not told, f"h2 goes on about the old one: h1 hears of it {told} times")
+        h2.says(h2.bridge, 0)
+
+        def by_the_switch():
+            h1.word = None
+            h1.send("8000" + mac, port, 0, ROOT_PORT)
+        h1.bridge = BRIDGE["1"]
+        news("h1 is on the way to the better root again", lambda: h1.says(BETTER, 50), BETTER, port + 50)
+        news("h1 goes by way of the switch, which is the root", by_the_switch, "8000" + mac, 0)
 
         fw.config("stp txhold 1")
         since, begun = len(h1.heard), time.monotonic()
