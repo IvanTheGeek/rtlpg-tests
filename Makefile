@@ -45,8 +45,8 @@ unit:
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, what the
 # firmware says of a port's link and what its speed setting does to it, when
 # an SFP cage's port has one and how the web page sets its speed (with node),
-# which address the page's delete button takes, and control mode's holds on the
-# boot image
+# which address the page's delete button takes, that a look at the addresses
+# deletes none, and control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \
@@ -54,6 +54,7 @@ core: need-image unit
 		"fw/test_lacp.py $(FW_IMAGE) $(FWB)" "fw/test_port_status.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" "fw/test_sfp_port.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_page.py $(FW_IMAGE) $(FWB)" "fw/test_l2_delete.py $(FW_IMAGE) $(FWB)" \
+		"fw/test_l2_after_group.py $(FW_IMAGE) $(FWB)" \
 		$(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
