@@ -24,11 +24,13 @@ Each chip reset is reported as early (before the boot's banner) or late
 A PASS is NOT proof that the resets work on silicon: rtlsim boots every
 reset and doesn't model why some hang a real switch (observed so far: resets
 issued before setup_clock()).
-Needs an image that installs web updates (dev e3347e6 and later).
+Needs an image that installs web updates (dev e3347e6 and later), and that
+can go on with one after a power cut: for the standard flash layout none can.
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
 import paths
+import layout
 PROMPT_RX = re.compile(r"\n(\[confirm [0-9]+\] )?\*?> ")	# the prompt, P3A's markers too
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPLOAD, PROGRESS, CONFIG, SECTOR, HOME_BANK = 0x40000, 0x7e000, 0x7f000, 0x1000, 0x4000
@@ -76,6 +78,9 @@ def main():
     new = open(a.new or a.image, "rb").read()
     if b"found update image" not in img:
         print("boot0: this image doesn't install web updates, skipped")
+        return 0
+    if layout.standard(img):
+        print("boot0: the standard flash layout has no record of an install to go on with, skipped")
         return 0
     d = tempfile.mkdtemp(prefix="rtlsim-boot0-")
     try:
