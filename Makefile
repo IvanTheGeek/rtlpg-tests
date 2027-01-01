@@ -44,11 +44,12 @@ unit:
 # No privilege, no image matrix: the boot against silicon, the NIC, L2
 # ageing, the flow goldens, an install's resets, the NIC ring, LACP, how soon
 # spanning tree sees a changed link, what the firmware says of a port's link and
-# what its speed setting does to it, when an SFP cage's port has one, a module
-# of a speed that the firmware doesn't know, how many addresses a port has
-# learned, a long line typed at the console, crafted TCP packets that once hung
-# the firmware or had it read past its memory, a saved MAC with ARP arriving at
-# the boot, what a restart forgets, and control mode's holds on the boot image
+# what its speed setting does to it, when an SFP cage's port has one and how
+# the web page sets its speed (with node), a module of a speed that the
+# firmware doesn't know, how many addresses a port has learned, a long line
+# typed at the console, crafted TCP packets that once hung the firmware or had
+# it read past its memory, a saved MAC with ARP arriving at the boot, what a
+# restart forgets, and control mode's holds on the boot image
 core: need-image unit
 	$(call each,"fw/test_boot.py $(FW_IMAGE) $(FWB)" "net/test_nic.py $(FW_IMAGE) $(FWB)" \
 		"net/test_l2_age.py $(FW_IMAGE) $(FWB)" "fabric/test_flows.py $(FW_IMAGE) $(FWB)" \
@@ -56,7 +57,7 @@ core: need-image unit
 		"fw/test_lacp.py $(FW_IMAGE) $(FWB)" "fw/test_stp_link.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_port_status.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_port_speed.py $(FW_IMAGE) $(FWB)" "fw/test_sfp_port.py $(FW_IMAGE) $(FWB)" \
-		"fw/test_sfp_unknown.py $(FW_IMAGE) $(FWB)" \
+		"fw/test_sfp_unknown.py $(FW_IMAGE) $(FWB)" "fw/test_page.py $(FW_IMAGE) $(FWB)" \
 		"fw/test_learned.py $(FW_IMAGE) $(FWB)" "fw/test_typing.py $(FW_IMAGE) $(FWB)" \
 		"net/test_uip_hardening.py $(FW_IMAGE) $(FWB)" "net/test_cve_2020_17437.py $(FW_IMAGE) $(FWB)" \
 		"net/test_tcp_data_offset.py $(FW_IMAGE) $(FWB)" "net/test_mac_boot.py $(FW_IMAGE) $(FWB)" \
