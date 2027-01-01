@@ -59,6 +59,7 @@ net: need-image
 		"net/test_switching.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" \
 		"net/test_ring.py $(FW_IMAGE)" "net/test_ring_root.py $(FW_IMAGE)" \
 		"net/test_ring_ovs.py $(FW_IMAGE)" "net/test_ring_ovs.py $(FW_IMAGE) --two" \
+		"net/test_ring_ovs.py $(FW_IMAGE) --priority" \
 		"net/test_ring_start.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)

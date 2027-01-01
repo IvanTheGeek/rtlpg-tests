@@ -157,6 +157,11 @@ class Ring:
             x.stop()
         self.net.stop()
 
+    def priority(self, sw, prio):
+        """Another priority for a bridge with a spanning tree of its own"""
+        lab = self.net.labs[sw]
+        lab.ovs.vsctl("set", "bridge", lab.name, f"other_config:rstp-priority={prio << 12}")
+
     def states(self):
         """The state of each end of the cables that are in, and of the hosts' ports, at the simulated switches"""
         v = {sw: int(re.search(r"VAL: 0x([0-9a-f]+)", self.fw[sw].cmd("regget 5310"))[1], 16) for sw in "abc" if sw in self.fw}
