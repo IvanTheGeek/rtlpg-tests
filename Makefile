@@ -83,6 +83,7 @@ net: need-image
 		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" "net/test_ring.py $(FW_IMAGE)" \
 		"net/test_ring_root.py $(FW_IMAGE)" "net/test_ring_start.py $(FW_IMAGE)" \
 		"net/test_ring_ovs.py $(FW_IMAGE)" "net/test_ring_ovs.py $(FW_IMAGE) --two" \
+		"net/test_ring_ovs.py $(FW_IMAGE) --priority" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
 		"net/test_cages.py $(FW_IMAGE)" "net/test_one_end_down.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
