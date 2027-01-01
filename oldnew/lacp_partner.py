@@ -95,13 +95,14 @@ class LacpPartner:
                 s["actor"] = self.base | DEFAULTED | EXPIRED
                 s["next"] = 0
             if now >= s["next"]:
-                self._send(p)
+                self.send(p)
                 # the switch's TIMEOUT bit sets our rate (fast until we know);
                 # on the period's boundary: the same for any image
                 period = SLOW_US if s["partner"] and not s["partner"]["state"] & TIMEOUT else FAST_US
                 s["next"] = (now // period + 1) * period
 
-    def _send(self, p):
+    def send(self, p):
+        """A LACPDU on that port now, whatever the period."""
         s = self.st[p]
         pi = s["partner"] or {"sys_prio": 0, "sys": bytes(6), "key": 0, "port_prio": 0, "port": 0, "state": 0}
         body = (b"\x01\x01" +
