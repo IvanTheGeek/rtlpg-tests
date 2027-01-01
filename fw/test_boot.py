@@ -11,9 +11,9 @@ silicon.
   port table's State and Link columns match silicon's.
 - The prompt comes up, and CLI commands work against the modelled chip:
   registers, the VLAN table, the L2 table.
-- With a 10G module in SFP slot 1 (tools/mksfp.py), the firmware reads its
-  EEPROM over I2C when its SFP poll finds it, and in the sfp command, and the
-  port is up at 10G then; slot 2, if the board has one, stays empty.
+- With a 10G module in SFP slot 1 (tools/mksfp.py), if the board has a cage,
+  the firmware reads its EEPROM over I2C when its SFP poll finds it, and in the
+  sfp command, and the port is up at 10G then; slot 2 stays empty.
 - A board file (--board) sets the chip's identity (another UUID: another
   default MAC) and the modules in the cages (a path relative to it).
 - With --flash, the chip persists: the first boot writes the default config,
@@ -216,7 +216,7 @@ def main():
     c.close()
 
     names = [r"(Slot:? %d|[Pp]ort:? %s)\b" % (p["sfp"]["slot"], p["front"]) for p in cages]	# of the cages, as either firmware says them
-    with tempfile.TemporaryDirectory() as d:
+    def module(d):
         sfp = os.path.join(d, "sfp.bin")
         subprocess.run([sys.executable, os.path.join(paths.OVS, "tools/mksfp.py"), sfp, "--vendor", "ACME"], check=True)
         c = Console(a.rtlsim, a.image, bargs + ["--sfp", f"1={sfp}", "--link", f"{cages[0]['phys']}=10g"])
@@ -261,19 +261,28 @@ def main():
             check(ok and "\tSFP IN\t10G\t" in out, "its port is up at 10G")
         c.close()
 
+    if cages:
+        with tempfile.TemporaryDirectory() as d:
+            module(d)
+    else:
+        print("skipped: a module in a cage (this board has none)")
+
     with tempfile.TemporaryDirectory() as d:
         subprocess.run([sys.executable, os.path.join(paths.OVS, "tools/mksfp.py"), os.path.join(d, "m.bin"),
                         "--vendor", "BOARDFILE"], check=True)
         b = json.load(open(a.board or DEFAULT_BOARD))
         b["uuid"] = "0x12345600"
-        next(p for p in b["ports"] if "sfp" in p and p["sfp"]["slot"] == 1)["sfp"]["module"] = "m.bin"
+        for p in b["ports"]:
+            if p.get("sfp", {}).get("slot") == 1:
+                p["sfp"]["module"] = "m.bin"
         json.dump(b, open(os.path.join(d, "board.json"), "w"))
-        c = Console(a.rtlsim, a.image, ["--board", os.path.join(d, "board.json"), "--link", f"{cages[0]['phys']}=10g"])
-        up = c.expect(PROMPT, 120) and said(c, rb"Module: BOARDFILE", 30)
+        cable = ["--link", f"{cages[0]['phys']}=10g"] if cages else []
+        c = Console(a.rtlsim, a.image, ["--board", os.path.join(d, "board.json"), *cable])
+        up = c.expect(PROMPT, 120) and (not cages or said(c, rb"Module: BOARDFILE", 30))
         mac = re.search(rb"Setting MAC to: ([0-9a-f:]+)", c.log)
         check(up and mac is not None and mac.group(1).decode() != smac,
-              f"a board file: another UUID gives another MAC ({mac.group(1).decode() if mac else None}), "
-              "and its module is in slot 1")
+              f"a board file: another UUID gives another MAC ({mac.group(1).decode() if mac else None})"
+              + (", and its module is in slot 1" if cages else ""))
         c.close()
 
     with tempfile.TemporaryDirectory() as d:
