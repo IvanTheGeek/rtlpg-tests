@@ -7,12 +7,13 @@ The groups are in the chip's table of addresses, too. The firmware deletes one
 by setting a bit, "clear", beside the command. With the bit still set, an
 RTL8372 deletes what the firmware only reads next. So a firmware that lists the
 addresses then has the switch forget all those computers, and what is for one
-of them goes to every port.
+of them goes to every port. It forgets the other groups, too, which somebody is
+still in, and then what is for these reaches nobody.
 
-Eight computers talk, and then no more. Somebody joins a group and leaves it
-again, which takes it out of the table. And then, each time on a switch that
-has just started, the table has all of them as before, and the switch's own
-address too, after
+Eight computers talk, and then no more. Somebody joins two groups and leaves one
+of them again, which takes it out of the table. And then, each time on a switch
+that has just started, the table has all of them as before, the switch's own
+address too, and the other group, after
 - the command l2, which has to list them;
 - the page's list, which has to do so, too;
 - a request to delete the switch's own address, which the switch refuses.
@@ -24,7 +25,7 @@ from test_page import Web
 from bench import csum, ip_bytes
 
 SILENT = {f"02:00:00:00:00:{h:02x}" for h in range(0x11, 0x19)}
-JOIN, LEAVE, GROUP = 0x16, 0x17, "239.1.2.3"
+JOIN, LEAVE, GROUP, OTHER = 0x16, 0x17, "239.1.2.3", "239.1.2.4"
 failures = 0
 
 
@@ -56,7 +57,7 @@ def table(b):
 
 
 def after(a, what, lists, look):
-    """A group comes and goes, and then this look at the table: look(fw, web, the place of the switch's own address)"""
+    """Of two groups one goes, and then this look at the table: look(fw, web, the place of the switch's own address)"""
     ports = json.load(open(a.board or os.path.join(paths.OVS, "boards/swgt024_v2_0_unmanaged.json")))["ports"]	# rtlsim's default
     at, theirs = [p["phys"] for p in ports if "sfp" not in p][:2]
     b = Bench(a.image, board=a.board, rtlsim=a.rtlsim)
@@ -80,16 +81,17 @@ def after(a, what, lists, look):
         before, _ = hears(*(b"\xff" * 6 + bytes.fromhex(m.replace(":", "")) + b"\x88\xb5" + bytes(46) for m in sorted(SILENT)))
         own = [m for m, (_, fixed) in before.items() if fixed]
         stay = {m: before.get(m) for m in SILENT | set(own)}
-        groups = [hears(igmp(kind))[1] for kind in (JOIN, LEAVE)]
-        if None in stay.values() or len(own) != 1 or groups != [1, 0]:
-            check(False, f"{what}: before it, the table has the eight computers, the switch itself, and for a while a group {before, groups}")
+        groups = [hears(igmp(*says))[1] for says in ((JOIN, OTHER), (JOIN,), (LEAVE,))]
+        if None in stay.values() or len(own) != 1 or groups != [1, 2, 1]:
+            check(False, f"{what}: before it, the table has the eight computers, the switch itself, a group, and for a while another one {before, groups}")
             return
         said = (look(fw, web, before[own[0]][0]) or "").lower()
-        now, _ = table(b)
+        now, groups = table(b)
         lost = sum(now.get(m) != e for m, e in stay.items())
         listed = sum(m in said for m in stay)
-        check(not lost and (listed == len(stay) or not lists),
-              f"{what}: " + (f"{listed} of {len(stay)} addresses listed, " if lists else "") + f"{len(stay) - lost} of {len(stay)} still in the table")
+        check(not lost and (listed == len(stay) or not lists) and groups == 1,
+              f"{what}: " + (f"{listed} of {len(stay)} addresses listed, " if lists else "") + f"{len(stay) - lost} of {len(stay)} still in the table, "
+              + ("and the other group" if groups else "and not the other group"))
     finally:
         b.close()
 
