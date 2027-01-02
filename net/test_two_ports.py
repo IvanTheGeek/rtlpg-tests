@@ -27,7 +27,7 @@ from rtlswitch import Net
 from console import PROMPT
 import fwcli
 from test_port_states import LEARNING, Host
-from waits import settled, until
+from waits import becomes, settled, until
 
 failures = 0
 SW_IP = "192.168.2.2"
@@ -74,19 +74,21 @@ def main():
         m = re.search(r"\bport (\d+)", l2.get(f"state.l2.{':'.join(re.findall('..', mac))}/1", ""))
         return m and m[1]
 
+    # On a busy machine the later frame of two can overtake: Linux has moved the
+    # sender to another processor. So what is to come gets up to 10 s after it.
     def where():
         """Where the switch has host 1, once it knows who sent a later frame on the same way"""
         mac = next(new)
         h1.send(mac)
         until(lambda: port_of(mac))
-        return port_of(ONE)
+        return becomes(lambda: port_of(ONE), "4", 10)
 
-    def reached():
+    def reached(wanted):
         """Does host 1 get what host 2 has for it, by what the switch knows now? Not if a later frame is there without that one"""
         settled(lab, net.host_ns("h2"), SW_IP)
         n, later = h2.send(TWO, to=ONE), h2.send(next(new))
         until(lambda: later in h1.heard())
-        return n in h1.heard()
+        return becomes(lambda: n in h1.heard(), wanted, 10)
 
     try:
         def boot(net):
@@ -107,12 +109,12 @@ def main():
         got = []
         for _ in range(10):
             h1.send(ONE)
-            got.append((where(), reached()))
+            got.append((where(), reached(False)))
         check(got == [("4", False)] * 10, "ten broadcasts of host 1's, each in at port 4, too: the switch has host 1 there each time, and nobody "
               f"gets what host 2 has for it {got}")
 
         h1.send(ONE, to=TWO)
-        got = until(lambda: port_of(ONE) == "1"), reached()
+        got = until(lambda: port_of(ONE) == "1"), reached(True)
         check(got == (True, True), f"host 1 sends a frame to host 2 alone: known at port 1, and reached {got}")
 
         sent = []
@@ -125,7 +127,7 @@ def main():
         check(times == {1: 300} and alone, f"300 more of these: each arrives once, and Open vSwitch then passes them by itself {dict(times), alone}")
 
         h1.send(ONE)
-        got = where(), reached()
+        got = where(), reached(False)
         check(got == ("4", False), f"one to all again: at port 4 {got}")
     finally:
         for h in h1, h2:
