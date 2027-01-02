@@ -79,9 +79,10 @@ core: need-image unit
 # compared with by hand is ready at once, loop detection, on one switch and on
 # two neighbours, frames for the neighbour alone (BPDUs, LLDP, LACP), link
 # aggregation, a port switched off, an SFP cage that the firmware has off, a
-# port down at its own end alone, the port counters against the hosts', rate
-# limits and storm control, port mirroring, a setting that loses no frame it
-# doesn't concern, the random number in logins and DHCP, and three switches, in
+# port down at its own end alone, the speed that both ends of a cable are set to,
+# the port counters against the hosts', rate limits and storm control, port
+# mirroring, a setting that loses no frame it doesn't concern, the random number
+# in logins and DHCP, and three switches, in
 # a row and in a ring, also one that loses its root, one with bridges of Open
 # vSwitch in it, or where spanning tree starts with the cables in
 net: need-image
@@ -95,7 +96,7 @@ net: need-image
 		"net/test_ring_ovs.py $(FW_IMAGE)" "net/test_ring_ovs.py $(FW_IMAGE) --two" \
 		"net/test_ring_ovs.py $(FW_IMAGE) --priority" \
 		"net/test_lag.py $(FW_IMAGE)" "net/test_lag.py $(FW_IMAGE) --bond" "net/test_port_off.py $(FW_IMAGE)" \
-		"net/test_cages.py $(FW_IMAGE)" "net/test_one_end_down.py $(FW_IMAGE)" \
+		"net/test_cages.py $(FW_IMAGE)" "net/test_one_end_down.py $(FW_IMAGE)" "net/test_both_ends.py $(FW_IMAGE)" \
 		"net/test_counters.py $(FW_IMAGE)" "net/test_link_down.py $(FW_IMAGE)" "net/test_limits.py $(FW_IMAGE)" \
 		"net/test_mirror.py $(FW_IMAGE)" "net/test_one_step.py $(FW_IMAGE)" "net/test_random.py $(FW_IMAGE)")
 
