@@ -51,12 +51,12 @@ core: need-image unit
 		"fw/test_lacp.py $(FW_IMAGE) $(FWB)" $(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap
-# and over OVS, switching, spanning tree's port states, two switches cabled,
-# IGMP snooping against silicon
+# and over OVS, switching, spanning tree's port states, a loop that only learns,
+# two switches cabled, IGMP snooping against silicon
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
-		"net/test_switching.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" "net/test_topo.py $(FW_IMAGE)" \
-		"net/test_igmp.py $(FW_IMAGE)")
+		"net/test_switching.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" "net/test_two_ports.py $(FW_IMAGE)" \
+		"net/test_topo.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)")
 
 # A web update on a persistent flash, a power cut in the install (sudo; ~1.5 min)
 update: need-image
