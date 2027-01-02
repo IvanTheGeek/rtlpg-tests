@@ -64,10 +64,10 @@ application, say); the regions then compare equal when each side's flash
 holds what it was sent.
 
 l2_big's MACs are sequential (02:00:00:01:00:00 on); the sim's L2 table is
-the chip's geometry, 1024 buckets of 4 with an index per entry, its hash a
-placeholder: a MAC whose bucket is full is not learned, as on the chip. The
-scenario checks that all 1000 are in the table (else it errs, on either
-side), so a learning regression can't hide by being on both.
+the chip's geometry, 1024 buckets of 4 with an index per entry, and on the
+chip each of these MACs has a bucket of its own. The scenario checks that
+all 1000 are in the table (else it errs, on either side), so a learning
+regression can't hide by being on both.
 
 ## An object-model image: compared by value
 

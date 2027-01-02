@@ -34,10 +34,10 @@ def check(cond, msg):
     failures += not cond
 
 
-def igmp(kind):
+def igmp(kind, group=GROUP):
     """What a computer says to join the group or to leave it, by IGMPv2"""
-    to = ip_bytes(GROUP if kind == JOIN else "224.0.0.2")
-    m = struct.pack("!BBH4s", kind, 0, 0, ip_bytes(GROUP))
+    to = ip_bytes(group if kind == JOIN else "224.0.0.2")
+    m = struct.pack("!BBH4s", kind, 0, 0, ip_bytes(group))
     m = m[:2] + struct.pack("!H", 0xffff ^ csum(m)) + m[4:]
     h = struct.pack("!BBHHHBBH4s4s", 0x46, 0xc0, 24 + len(m), 0, 0, 1, 2, 0, ip_bytes("192.168.77.9"), to) + b"\x94\x04\0\0"
     h = h[:10] + struct.pack("!H", 0xffff ^ csum(h)) + h[12:]
