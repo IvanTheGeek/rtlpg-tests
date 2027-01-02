@@ -13,6 +13,8 @@ firmware's CLI (lib/fwcli.py). With a static LAG on both switches, checks:
 - 40 addresses behind h2 that say no more: either cable pulled, a knows them all,
   the chip's count on that port stays until they send something through the other,
   and h3 hears nothing of what h1 sends them; both pulled, a knows none;
+- either port switched off on a, its cable left in: all that 40 senders send to
+  all still arrives, both ways;
 - either cable pulled, h1 still reaches h2, and b's own address.
 Then with LACP on both: both ports get into the LAG; a broadcast, and either
 cable pulled, as before. The firmware takes the port out of the LAG then, and
@@ -232,6 +234,13 @@ def between_switches(a):
                 cable(f, up)
             if not up:
                 check(got == 40 and not known("a"), f"both cables pulled: a knew {got}, and now none of them")
+        for f in "34":
+            b.fw["a"].config(f"port {f} off")
+            ok = until(lambda: port(f, "link", "a") == port(f, "link", "b") == "down")
+            got = *b.heard("h1", ["40"], ["h2"]), *b.heard("h2", ["40"], ["h1"])
+            check(ok and got == (40, 40), f"a's port {f} off: 40 senders' broadcasts reach h2, and h1 those the other way {got}")
+            b.fw["a"].config(f"port {f} on")
+            until(lambda: port(f, "link", "a") == port(f, "link", "b") == "up")
         b.has("h2", mac)
         b.has("b", boot_mac(net.labs["b"].console))
         pulled("static", lambda *ports: True)
