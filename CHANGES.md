@@ -2,7 +2,7 @@
 
 The tests are [sirmick's](https://github.com/sirmick/rtlpg-tests). This branch, `main-itg`, is their `main` (`41b4f38`)
 with the changes below, each on a branch of its own. It goes with the simulator's branch of the same name, in
-[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first thirty-three fail on
+[IvanTheGeek/ovs-rtlpg](https://github.com/IvanTheGeek/ovs-rtlpg/blob/main-itg/CHANGES.md). The first thirty-four fail on
 the simulator's `main`, which is what they are for.
 
 | Change | Branch | Pull request |
@@ -40,6 +40,7 @@ the simulator's `main`, which is what they are for.
 | `net/test_random.py`: every login to the web page, and every DHCP request, gets a new random number from the chip | `random-number` | |
 | `fw/test_typing.py`: a long line typed at once comes into the CLI whole, and so does one typed at the first prompt; fails with a firmware from before the object model | `serial-speed` | |
 | `net/test_topo.py` too: a cable between two switches that is pulled while Open vSwitch waits for its database is out for the firmware | `pulled-cable`, on top of `waits` | |
+| `net/test_shut_port.py`: once the switch has shut a port, nothing that comes in there gets through any more when the switch opens another port or sends a frame. Without the simulator's `shut-first` each of 20 changes fails. With it the tests of a ring, `net/ring.py`, notice a loop of some milliseconds as well: one broadcast that comes back to its sender more than twice is enough, where it took half a second's | `shut-first`, on top of `waits`, and the ring's here | |
 | `net/test_many_hosts.py`: the switch goes on while 2,000 hosts are learned at once, and while all are forgotten: Open vSwitch connects anew, their cable is pulled, and the rules for all of them go in the same moment | `read-while-sending`, on top of `waits` | |
 | `net/test_one_step.py`: while a host sends to all and to another one, spanning tree closes and opens a third port, and eleven other settings come and go: no frame gets lost, however slowly the simulator tells Open vSwitch of it. And Open vSwitch has the right rules in the end when it refuses them once, or gives up on them | `rules-at-once`, on top of `waits` | |
 | `net/test_stp_news.py`: a switch passes a changed way to the root on at once, and what the hold count keeps back in the next second. The object-model firmware (`8f35283`), the compact one (`ac0a300`) and RTLPlayground's `main` (`7650269`) fail 6 to 8 of the 12 checks of that: they wait for their next regular BPDU, 8 s at most here. In a ring the others go by the old news meanwhile, and that makes loops. The branches `crossbar-stp-news-at-once` and `crossbar-stp-held-back` of [IvanTheGeek/firmware](https://github.com/IvanTheGeek/firmware) mend it | `stp-news`, on top of `waits` | |
