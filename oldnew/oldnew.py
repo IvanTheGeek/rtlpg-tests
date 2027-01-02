@@ -479,9 +479,9 @@ class Run:
         """n hosts behind physical `port`, each heard once (a frame from its
         MAC, 02:00:00:01:hh:ll, i = 0..n-1, to one that isn't there), `every`
         ms apart: the chip learns them (control mode's learning) as far as
-        their buckets hold (rtlsim's geometry, sys/tables.cpp l2_hash():
-        1024 buckets of 4), the CPU drops them. All n must be in the table
-        after: else it raises, the scenario's error on either side."""
+        their buckets hold (rtlsim's geometry, sys/tables.cpp: 1024 buckets
+        of 4), the CPU drops them. All n must be in the table after: else it
+        raises, the scenario's error on either side."""
         for i in range(n):
             self.wait(every)
             self._now()

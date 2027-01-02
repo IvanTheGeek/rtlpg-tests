@@ -1635,7 +1635,7 @@ def _l2_page(v, m, r):
     if not e:
         return out
     idx = sorted(e)
-    start = int(m[1]) & 0xfff
+    start = int(m[1])
     first, left, entry = None, 30, start
     slen = 70 + 1                       # HTTP_RESPONSE_JSON, "["
     while True:

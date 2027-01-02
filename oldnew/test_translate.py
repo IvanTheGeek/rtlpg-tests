@@ -10,7 +10,7 @@ same values from get, the conversions), no rtlsim:
 A fake console answers each line from a table; the cases check what each
 side types and what its result is. Exit 0 when every case passes.
 """
-import difflib, json, os, sys, tempfile
+import difflib, json, os, re, sys, tempfile
 from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -566,6 +566,11 @@ def state_paths(case):
                    "state.l2.512.mac 02:00:00:00:00:01\nstate.l2.512.vlan 10\nstate.l2.512.port 1\nstate.l2.512.static off\nok")
     c("P11", o == nw and o.count("\n") == 2 and nw2.startswith("state.l2.280 ") and "state.l2.512 " in nw2,
       "l2.json: keyed by index (hex), the first again at the wrap; the new side's table as the page from idx shows it")
+    m, w = surface("web /l2.json?idx=4096")
+    nw = [re.findall(r"^state\.l2\.(\d+)\+", new_side(w, m, "".join(f"state.l2.{i}.mac 02:00:00:00:00:01\nstate.l2.{i}.vlan 1\n"
+          f"state.l2.{i}.port 1\nstate.l2.{i}.static off\n" for i in there) + "ok"), re.M) for there in ((280, 4097), (280, 512))]
+    c("P11b", nw == [["4097"], ["280"]], f"l2.json: the page from 4096 on, its first one being the one that is there twice: the chip's 64 "
+      f"more places are there, and with none of them in use it begins anew {nw}")
     m, w = surface("cli l2")
     o = old_side(w, m, "l2\n\n\tMAC\t\tVLAN\ttype\tport\n06:eb:00:b5:32:5d\t0x0001\tstatic\tCPU\n02:00:00:00:00:01\t0x000a\t"
                  "learned\tLAG2\n> ")
