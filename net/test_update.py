@@ -121,11 +121,7 @@ class Switch:
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as p:
             p.stdin.write(post + head + img[:10000])
             pause()
-            try:
-                p.stdin.write(img[10000:] + tail)
-            except BrokenPipeError:
-                pass
-            answer = p.communicate()[0]
+            answer = p.communicate(img[10000:] + tail)[0]		# a write() of its own could end early, with a part of it
         return answer.decode(errors="replace").strip()
 
     def save(self, om):
