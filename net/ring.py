@@ -24,6 +24,8 @@ PHYS = {"1": 4, "2": 5, "3": 6, "4": 7}		# front ports on the SWTG024AS
 LEARNING, FORWARDING = 2, 3			# in MSTP_STATES, 2 bits a port
 PACE = 0.02					# seconds from a host's broadcast to the next one
 FEW = 25					# of a host's broadcasts, half a second's, that no_loop() lets pass
+TWICE = 2					# as often as one may come back to it: once by each way around the ring
+SHUT_FIRST = os.path.exists(os.path.join(paths.OVS, "tests/ofp/test_shut_port.py"))	# a port is shut before anybody hears of it
 # in a namespace: a line out for each BPDU at the interface, whether it leaves there, its flags and the root that it names
 EAR = """
 import socket, sys, threading
@@ -194,17 +196,18 @@ class Ring:
         return {(h, to): [self.hosts[to].heard[NO[h], n] for n in range(since[h] + 1, now[h] + 1) if (h, n) not in self.single]
                 for h, to in self.talks()}
 
-    def back(self, since=None):
-        """How many of its own broadcasts, sent since then, each host has got back"""
-        self.now()		# asks them what they have heard
-        return {h: sum(whose == NO[h] and n > (since[h] if since else 0) for whose, n in self.hosts[h].heard) for h in self.hosts}
-
-    def no_loop(self, since=None):
-        """Whether there was no loop since then, and a line that says so. A loop brings each broadcast back to its sender. While ports
-        change, one or two may come back without. Open vSwitch waits 5 ms from one change of its rules to the next, so a port that a
-        switch has just shut can let frames through for some ms more, and by then another one may be open. So a few don't count"""
-        back = self.back(since)
-        return max(back.values()) <= FEW, f"no loop: broadcasts that came back to their sender: {', '.join(f'{n} to {h}' for h, n in back.items())}"
+    def no_loop(self, since=None, after_one=False):
+        """Whether there was no loop since then, and a line that says so. after_one: there was one just before, whose last frames don't count.
+        In a loop a broadcast comes back to its sender again and again. One that comes back once was held by a switch that stood still, on
+        a busy machine, until another way was open: half a second's may. An rtlsim without shut-first, or a bridge with a spanning tree
+        of its own, can also make a loop for some ms: Open vSwitch waits 5 ms from one change of its rules to the next, so a port that was
+        just shut can let frames through until another one is open. There a few may come back again and again, too"""
+        self.now()		# asks the hosts what they have heard
+        back = {h: [t for (whose, n), t in self.hosts[h].heard.items() if whose == NO[h] and n > (since[h] if since else 0)] for h in self.hosts}
+        most = max(map(max, filter(None, back.values())), default=0)
+        ok = max(map(len, back.values())) <= FEW and (most <= TWICE or after_one or bool(self.bridges) or not SHUT_FIRST)
+        return ok, (f"no loop: broadcasts that came back to their sender: {', '.join(f'{len(times)} to {h}' for h, times in back.items())}"
+                     + (f", one of them {most} times" if most > 1 else ""))
 
     def longest(self, since):
         """The longest that a host did without another one's broadcasts since then, in seconds, and who without whose"""

@@ -77,11 +77,11 @@ def main():
         said = PRIO[root] << 60 | int(ring.mac[root].replace(":", ""), 16)
         return all([(r, f & CHANGE) for _, f, r, _ in e.heard[-4:]] == [(said, 0)] * 4 for e in ring.ears.values()) and shut() == [SHUT[root]]
 
-    def comes_to_rest(what, begun):
+    def comes_to_rest(what, begun, after_one=False):
         t = time.monotonic()
         rest = until(rests)
         check(rest, f"{what}: {root} is the root, and after {time.monotonic() - t:.1f} s {', '.join(shut()) or 'no end'} is shut")
-        (still, text), (seconds, who) = ring.no_loop(begun), ring.longest(begun)
+        (still, text), (seconds, who) = ring.no_loop(begun, after_one), ring.longest(begun)
         check(still, "  " + text)
         check(seconds <= LONGEST, f"  nobody does without for long: {who} for {seconds:.1f} s")
         odd = ring.odd()
@@ -91,7 +91,7 @@ def main():
     try:
         ring.start(settings)
         beats()
-        if not comes_to_rest("the whole ring", ring.now()):
+        if not comes_to_rest("the whole ring", ring.now(), after_one=True):		# while spanning tree was off at one
             return 1
         for what, prio, root in STEPS:
             said = len(ring.ears["b-c"].heard)

@@ -62,9 +62,9 @@ def main():
         t = time.monotonic()
         for line in "stp off", "stp on":
             ring.fw["c"].config(line)
-        begun = ring.now()		# in between there was a loop
+        begun = ring.now()		# in between there was a loop, and its last frames can still be under way
         check(until(lambda: sent(t + 5)), f"spanning tree starts anew at c: a's and b's next turns come within {time.monotonic() - t:.1f} s")
-        (still, text), (seconds, who) = ring.no_loop(begun), ring.longest(begun)
+        (still, text), (seconds, who) = ring.no_loop(begun, after_one=True), ring.longest(begun)
         check(still, text)
         check(seconds < 2, f"nobody does without for long: {who} for {seconds:.1f} s")
         check(until(lambda: shut() == ["c.2"]), f"then {', '.join(shut()) or 'no end'} is shut")
