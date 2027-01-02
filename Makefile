@@ -72,8 +72,9 @@ core: need-image unit
 		$(if $(FW_BOOT_IMAGE),"fw/test_holds.py $(FW_BOOT_IMAGE) $(FWB)"))
 
 # Linux in a network namespace against the firmware (sudo, OVS): over a tap and
-# over OVS, switching, 2,000 hosts at once, spanning tree's port states, how
-# soon it passes its news on and that it asks before it passes old news on, a
+# over OVS, switching, 2,000 hosts at once, spanning tree's port states, a loop
+# that only learns, how soon spanning tree passes its news on and that it asks
+# before it passes old news on, a
 # cable that moves to another port, two switches cabled, with one cable or with
 # a spare one, IGMP snooping against silicon, and that the Linux bridge it is
 # compared with by hand is ready at once, loop detection, on one switch and on
@@ -88,7 +89,7 @@ core: need-image unit
 net: need-image
 	$(call each,"net/test_net.py $(FW_IMAGE) --via tap" "net/test_net.py $(FW_IMAGE) --via ovs" \
 		"net/test_switching.py $(FW_IMAGE)" "net/test_many_hosts.py $(FW_IMAGE)" "net/test_port_states.py $(FW_IMAGE)" \
-		"net/test_stp_news.py $(FW_IMAGE)" \
+		"net/test_two_ports.py $(FW_IMAGE)" "net/test_stp_news.py $(FW_IMAGE)" \
 		"net/test_topo.py $(FW_IMAGE)" "net/test_igmp.py $(FW_IMAGE)" "net/test_linux_bridge.py" \
 		"net/test_loop.py $(FW_IMAGE)" "net/test_loop_neighbour.py $(FW_IMAGE)" "net/test_link_local.py $(FW_IMAGE)" \
 		"net/test_spare_cable.py $(FW_IMAGE)" "net/test_three_switches.py $(FW_IMAGE)" "net/test_ring.py $(FW_IMAGE)" \

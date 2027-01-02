@@ -38,7 +38,9 @@ def settled(lab, ns, ip):
     """Waits until Open vSwitch does what the firmware has been told so far.
     A host pings the switch: its namespace, and the switch's address. rtlsim
     sends the answer behind the rules, on the same connection, so Open vSwitch
-    has them by then. What it remembers of the old ones it forgets now."""
+    has them by then. Only an address that moves again has its new rules 5 ms
+    later, and to start the ping takes longer than that. What Open vSwitch
+    remembers of the old rules it forgets now."""
     if not until(lambda: sudo("ip", "netns", "exec", ns, "ping", "-q", "-c", "1", "-i", "0.2", "-w", "10", ip, check=False).returncode == 0):
         raise RuntimeError(f"the switch doesn't answer a ping from {ns} to {ip}")
     with open(os.path.join(lab.dir, "vswitchd.pid")) as f:
