@@ -17,6 +17,7 @@ mcast_membership_interval=500 (centiseconds). Port options go in port_opts
 """
 import json
 import subprocess
+import time
 
 DEFAULTS = {"mcast_snooping": 0, "mcast_querier": 0, "mcast_igmp_version": 2}
 
@@ -46,6 +47,19 @@ class LinuxBridge:
 			sh(*ip, "link", "set", p, "up")
 			if port_opts:
 				sh("bridge", "-n", ns, "link", "set", "dev", p, *[str(x) for kv in port_opts.items() for x in kv])
+		end = time.monotonic() + 10
+		while not self.ready():
+			if time.monotonic() > end:
+				self.stop()
+				raise RuntimeError("the Linux bridge's ports don't open")
+			time.sleep(0.02)
+
+	def ready(self):
+		"""Whether frames get through: the kernel opens a port up to a second after its link is up"""
+		ports = json.loads(sh("bridge", "-n", self.ns, "-j", "link", "show").stdout or "[]")
+		links = json.loads(sh("ip", "-j", "link", "show").stdout)
+		return {p["ifname"] for p in ports if p["state"] == "forwarding"} >= set(self.ports) and \
+			{n["ifname"] for n in links if n["operstate"] == "UP"} >= set(self.nics)
 
 	def cmd(self, *lines):
 		for line in lines:
