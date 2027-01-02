@@ -7,7 +7,9 @@ No Linux stack and no privileges: frames go straight onto the socket. Checks
 ARP, ICMP echo and a TCP SYN to the web server get answers with the right
 addresses and checksums (the NIC fills in what the firmware leaves to the
 ASIC), that VLAN 1 replies leave port 1 untagged, and that a frame in a VLAN
-without the CPU never reaches it.
+without the CPU never reaches it. And the switch learns who talks there: its
+address table lists the peer at its port, until it has been silent for the
+ageing time, and with spanning tree on it answers only once the port is open.
 """
 import argparse, json, os, re, socket, struct, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../lib"))
@@ -15,6 +17,7 @@ import paths
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "../fw"))
 from console import Console, PROMPT, DEFAULT_IP, switch_ip, peer_ip
+import fwcli
 
 
 def ip_bytes(dotted):
@@ -96,11 +99,11 @@ def main():
     ap.add_argument("--rtlsim", default=paths.RTLSIM)
     a = ap.parse_args()
     # front port 1 (rtlsim's default board: the SWTG024AS, physical port 4)
-    port = [p for p in json.load(open(a.board))["ports"] if "sfp" not in p][0]["phys"] if a.board else 4
+    port, front = next((p["phys"], p["front"]) for p in json.load(open(a.board))["ports"] if "sfp" not in p) if a.board else (4, 1)
 
     with tempfile.TemporaryDirectory() as d:
         sock = os.path.join(d, "nic.sock")
-        c = Console(a.rtlsim, a.image, ["--nic", sock, "--nic-port", str(port)] + (["--board", a.board] if a.board else []))
+        c = Console(a.rtlsim, a.image, ["--nic", sock, "--nic-port", str(port), "--ageing", "3"] + (["--board", a.board] if a.board else []))
         try:
             if not c.expect(PROMPT, 30):
                 check(False, "boots to the prompt")
@@ -153,6 +156,33 @@ def main():
                 ok = (tcp[13] & 0x12) == 0x12 and struct.unpack("!I", tcp[8:12])[0] == 1001 \
                     and csum(pseudo + tcp) == 0xffff and csum(ip[:ihl]) == 0xffff
             check(ok, "TCP SYN to port 80: a SYN-ACK with valid checksums")
+
+            fw = fwcli.FwCli(fwcli.console_sender(c), a.board)
+            entry = lambda: fw.read("l2").get(f"state.l2.{PEER_MAC.hex(':')}/1", "not listed")
+            for _ in range(10):		# on a busy machine the answer may come after the ageing time
+                p.send(eth(b"\xff" * 6, 0x0806, arp))
+                if (at := entry()) != "not listed":
+                    break
+            check(re.search(rf"\bport {front}\b", at), f"the address table has the peer at port {front}: {at}")
+            end = time.time() + 20
+            while (at := entry()) != "not listed" and time.time() < end:
+                time.sleep(0.5)
+            check(at == "not listed", f"and not any more once it has been silent for 3 s: {at}")
+
+            def answers():
+                """Whether an answer comes before the switch has done a command that is typed after the question"""
+                p.send(eth(b"\xff" * 6, 0x0806, arp))
+                fw.read("stat")
+                return any(f[12:14] == b"\x08\x06" for f in p.frames(0.2))
+            for _ in range(5):		# on a busy machine the port may be open before the first question
+                fw.config("stp on")
+                shut = 0
+                while not (answer := answers()) and shut < 200:
+                    shut += 1
+                if shut:
+                    break
+                fw.config("stp off")
+            check(shut and answer, f"spanning tree on: no answer while it keeps the port shut, {shut} times, and {'then one' if answer else 'none later'}")
         finally:
             c.close()
 
